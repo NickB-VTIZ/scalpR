@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.7.2
+- Open virtuele positie toont naast het bedrag ook het % van de papieren rekening.
+
 ## 1.7.1
 - "Open virtuele positie": toont LONG/SHORT @ instapprijs, PnL en R-multiple; tooltip met SL/TP/grootte.
 - Negatieve bedragen als −$145,91 i.p.v. $-145,91.
