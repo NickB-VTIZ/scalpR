@@ -1,5 +1,8 @@
 # Changelog
 
+## 1.9.3
+- Virtuele posities die nog op de oude $10.000 openstonden, worden herschaald naar je echte equity.
+
 ## 1.9.2
 - Virtuele trades gebruiken je echte beschikbare equity (dry: papieren rekening, testnet/live: Deribit-saldo)
   en dezelfde sizing als een echte trade (risico, hefboom, max. positie, liquidatie-beveiliging).
@@ -17,7 +20,7 @@
   de engine kijkt elke minuut welke candles gesloten zijn. Tijdstop telt in candles van die timeframe.
 - Grafiek: timeframe kiezen (1m – 1d).
 - FIX: marktdata (signalen, virtuele posities, grafiek) komt altijd van Deribit mainnet. Op testnet
-  werden tot nu de afwijkende testnet-koersen gebruikt (bv. instap @ 47.167 terwijl BTC ~85k stond).
+  werden tot nu de testnet-koersen gebruikt, die kunnen afwijken van de echte markt.
 - Testnet-orders: stop/target als %-afstand t.o.v. de testnet-fill; de grafiek toont de mainnet-referentie.
 
 ## 1.8.0

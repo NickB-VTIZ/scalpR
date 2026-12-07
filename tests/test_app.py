@@ -418,3 +418,16 @@ def test_virtual_uses_real_equity_and_drops_stale():
     e.tick()
     assert "vwap_reversion" not in e.virtual and "mrc" in e.virtual
     e.virtual = {}
+
+
+def test_old_virtual_rescaled_to_equity():
+    e = server.engine
+    deribit.Deribit.candles = lambda self, *a, **k: C
+    e.tick()
+    px = e.st["price"]
+    e.st["equity_usd"] = 40_000.0
+    e.virtual = {"mrc": {"side": "buy", "entry": px, "sl": px * 0.99, "tp": px * 1.02, "size": 5000,
+                         "entry_time": time.time(), "entry_candle": C[-1]["t"], "tf_min": 5}}
+    e._update_virtuals(C, False)
+    assert e.virtual["mrc"]["eq"] == 40_000.0 and abs(e.virtual["mrc"]["size"] - e.position_usd(40_000.0, 0.01)[0]) < 1
+    e.virtual = {}

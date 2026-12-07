@@ -572,6 +572,12 @@ class Engine:
         price = candles[-1]["c"]
         for sid in list(self.virtual):
             v = self.virtual[sid]
+            eq_now = self.st.get("equity_usd")
+            if "eq" not in v and eq_now:                # geopend vóór v1.9.2 (op $10.000): herschalen
+                v["size"], _ = self.position_usd(eq_now, abs(v["entry"] - v["sl"]) / v["entry"])
+                v["eq"] = eq_now
+                log.info(f"Virtuele positie {sid} herschaald naar ${v['size']:,.0f} op equity ${eq_now:,.0f}")
+                self._save_state()
             if abs(v["entry"] - price) / price > 0.2:   # bv. geopend op een afwijkende testnet-koers
                 self.virtual.pop(sid)
                 log.warning(f"Virtuele positie {sid} @ {v['entry']:.1f} verwijderd: wijkt >20% af van de "
