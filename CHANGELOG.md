@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.7.0
+- Nieuw signaal flasht: knipperende groene/rode balk bovenaan, rij licht op, geluid (aan/uit),
+  optionele bureaubladmelding, knipperende paginatitel en oranje stip op het icoon.
+- Paginatitel toont live: status (● draait / ⏸ pauze), prijs, PnL vandaag, positie en open virtuele posities.
+- Eigen icoon (candles + scalpel), favicon met statusstip (groen = draait, grijs = pauze),
+  web-manifest zodat je scalpR als app op je gsm/desktop kunt installeren.
+
 ## 1.6.0
 - Nieuwe strategie: Mean Reversion Channel (SuperSmoother-gemiddelde met binnen- en buitenkanaal).
   Instap bij terugkeer binnen het buitenkanaal, target richting gemiddelde of binnenkanaal.

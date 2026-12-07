@@ -1,11 +1,16 @@
 <!doctype html><html lang="nl"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="alternate icon" href="/static/icon-64.png" type="image/png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="manifest" href="/static/manifest.webmanifest">
+<meta name="theme-color" content="#0e1116">
 <title>scalpR – login</title><style>
 body{margin:0;height:100vh;display:grid;place-items:center;background:#0e1116;color:#e6e8eb;font:15px system-ui,sans-serif}
 form{background:#161b22;padding:28px;border-radius:12px;width:280px;border:1px solid #262c36}
 h1{font-size:18px;margin:0 0 16px}input,button{width:100%;box-sizing:border-box;padding:10px;border-radius:8px;border:1px solid #30363d;font:inherit}
 input{background:#0e1116;color:inherit;margin-bottom:10px}button{background:#f7931a;border:0;color:#111;font-weight:600;cursor:pointer}
 .e{color:#f85149;font-size:13px;margin-bottom:10px}</style></head><body>
-<form method="post" action="/login"><h1>₿ scalpR</h1><div class="e" id="e"></div>
+<form method="post" action="/login"><h1 style="display:flex;align-items:center;gap:10px"><img src="/static/icon.svg" width="32" height="32" alt="">scalpR</h1><div class="e" id="e"></div>
 <input type="password" name="pw" placeholder="Wachtwoord" autofocus required><button>Inloggen</button></form>
 <script>const e=new URLSearchParams(location.search).get('e');if(e)document.getElementById('e').textContent=e==='geblokkeerd'?'Te veel pogingen, wacht 15 minuten.':'Verkeerd wachtwoord.'</script>
 </body></html>

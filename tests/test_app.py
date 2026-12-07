@@ -279,3 +279,9 @@ def test_mrc_signals_sane():
             c = C[i]["c"]
             assert (s["sl"] < c < s["tp"]) if s["side"] == "buy" else (s["tp"] < c < s["sl"])
     assert ind["lo2"][-1] < ind["lo1"][-1] < ind["mean"][-1] < ind["up1"][-1] < ind["up2"][-1]
+
+
+def test_icons_and_manifest():
+    cl = server.app.test_client()
+    for f in ("icon.svg", "icon-192.png", "apple-touch-icon.png", "manifest.webmanifest"):
+        assert cl.get(f"/static/{f}").status_code == 200

@@ -3,6 +3,11 @@
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="alternate icon" href="/static/icon-64.png" type="image/png">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="manifest" href="/static/manifest.webmanifest">
+<meta name="theme-color" content="#0e1116">
 <title>scalpR</title>
 <style>
 :root{--bg:#0e1116;--card:#161b22;--line:#262c36;--txt:#e6e8eb;--mut:#8b949e;--up:#3fb950;--dn:#f85149;--acc:#f7931a}
@@ -19,6 +24,13 @@ header h1{font-size:17px;margin:0}
 .runbar b{color:var(--txt);font-weight:600}.runbar.on{background:rgba(35,134,54,.12)}
 .runbar .cd{font-variant-numeric:tabular-nums;color:var(--txt)}
 button:disabled{opacity:.4;cursor:not-allowed}
+.sigbar{display:none;position:sticky;top:0;z-index:8;padding:12px 20px;font-weight:700;font-size:15px;cursor:pointer;align-items:center;gap:14px;color:#fff}
+.sigbar.buy{background:#1a7f37;animation:flashg 1s ease-in-out 6}.sigbar.sell{background:#b62324;animation:flashr 1s ease-in-out 6}
+.sigbar small{font-weight:400;opacity:.85}.sigbar .x{margin-left:auto;font-weight:400;opacity:.8}
+@keyframes flashg{50%{background:#3fb950;box-shadow:0 0 30px #3fb950}}@keyframes flashr{50%{background:#f85149;box-shadow:0 0 30px #f85149}}
+tr.newsig td{animation:rowflash 1.2s ease-in-out 5}@keyframes rowflash{50%{background:rgba(247,147,26,.35)}}
+.sigopts{display:inline-flex;gap:10px;margin-left:10px;font-size:12px;text-transform:none;letter-spacing:0;font-weight:400}
+.sigopts label{display:flex;align-items:center;gap:4px;cursor:pointer}
 .toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#238636;color:#fff;padding:10px 18px;border-radius:8px;font-weight:600;opacity:0;transition:opacity .3s;pointer-events:none;z-index:9}
 .toast.show{opacity:1}
 tr.act td:first-child{font-weight:700}
@@ -67,7 +79,7 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
 </head>
 <body>
 <header>
-  <h1>₿ scalpR</h1>
+  <h1 style="display:flex;align-items:center;gap:8px"><img src="/static/icon.svg" width="26" height="26" alt="">scalpR</h1>
   <span id="mode" class="badge dry">–</span>
   <span id="run" class="badge pause">–</span>
   <span class="sp"></span>
@@ -76,6 +88,7 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
   <button class="panic" id="bPanic">■ NOODSTOP</button>
   <form method="post" action="/logout" style="margin:0"><button>Uitloggen</button></form>
 </header>
+<div class="sigbar" id="sigbar" title="Klik om te sluiten"></div>
 <div class="runbar" id="runbar">–</div>
 <div class="toast" id="toast"></div>
 <main>
@@ -168,7 +181,8 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
   </section>
 
   <section class="card full">
-    <h2>Signalen <span style="text-transform:none;letter-spacing:0" id="notifyInfo"></span></h2>
+    <h2>Signalen <span style="text-transform:none;letter-spacing:0" id="notifyInfo"></span>
+      <span class="sigopts"><label><input type="checkbox" id="optSound"> 🔊 geluid</label><label><input type="checkbox" id="optDesk"> 🖥️ bureaubladmelding</label></span></h2>
     <div class="tw"><table><thead><tr><th>Tijd</th><th>Strategie</th><th>Modus</th><th>Kant</th><th>Prijs</th><th>SL</th><th>TP</th><th>Wat gebeurde er</th></tr></thead><tbody id="signals"></tbody></table></div>
   </section>
 
@@ -251,7 +265,7 @@ async function loadStatus() {
     $('stratSel').value = SEL; buildStrat(); buildForm($('riskForm'), SETTINGS.risk, 'risk');
     initBtControls(); loadEd();
   }
-  renderStats(j.stats); renderRunbar();
+  renderStats(j.stats); renderRunbar(); setFavicon(Date.now() < FLASHUNTIL); updateTitle();
   $('mode').textContent = s.mode.toUpperCase() + (s.mode === 'dry' ? ' · papier' : s.mode === 'live' ? ' · ECHT GELD' : ' · nepgeld');
   $('mode').className = 'badge ' + s.mode;
   $('run').innerHTML = s.running ? '<span class="dot"></span>' + (s.halted_today ? 'GESTOPT VANDAAG' : 'ACTIEF') : 'GEPAUZEERD';
@@ -366,9 +380,77 @@ function renderStats(list) {
       `<td>${o ? `<span class="${o.side === 'buy' ? 'up' : 'dn'}">${o.side.toUpperCase()}</span> ${money(o.pnl_usd)}` : '–'}</td><td>${e.trades}</td><td>${e.trades ? money(e.pnl_usd) : '–'}</td><td>${e.trades ? pct(e.pnl_pct) : '–'}</td></tr>`; }).join('') + '</tbody>';
 }
 
+// ---------- signaal-flash, titel, favicon ----------
+const OPT = (() => { try { return JSON.parse(localStorage.getItem('scalpr_opt')) || {}; } catch { return {}; } })();
+const saveOpt = () => { try { localStorage.setItem('scalpr_opt', JSON.stringify(OPT)); } catch {} };
+let LASTSIG = null, TITLEFLASH = null, FLASHUNTIL = 0;
+$('optSound').checked = OPT.sound !== false; $('optDesk').checked = !!OPT.desk;
+$('optSound').onchange = e => { OPT.sound = e.target.checked; saveOpt(); if (e.target.checked) beep('buy'); };
+$('optDesk').onchange = async e => {
+  if (e.target.checked && 'Notification' in window && Notification.permission !== 'granted') {
+    const p = await Notification.requestPermission(); if (p !== 'granted') { e.target.checked = false; toast('Bureaubladmeldingen zijn geblokkeerd in je browser', true); }
+  }
+  OPT.desk = e.target.checked; saveOpt();
+};
+function beep(side) {
+  if (OPT.sound === false) return;
+  try {
+    const ac = new (window.AudioContext || window.webkitAudioContext)(), notes = side === 'buy' ? [660, 880, 1100] : [1100, 880, 660];
+    notes.forEach((f, i) => { const o = ac.createOscillator(), g = ac.createGain(); o.frequency.value = f; o.type = 'triangle';
+      g.gain.setValueAtTime(0.0001, ac.currentTime + i * 0.16); g.gain.exponentialRampToValueAtTime(0.25, ac.currentTime + i * 0.16 + 0.02);
+      g.gain.exponentialRampToValueAtTime(0.0001, ac.currentTime + i * 0.16 + 0.15); o.connect(g).connect(ac.destination); o.start(ac.currentTime + i * 0.16); o.stop(ac.currentTime + i * 0.16 + 0.16); });
+  } catch {}
+}
+function flashSignal(r, label) {
+  const side = r.side === 'buy' ? 'LONG' : 'SHORT', txt = `${label}: ${side} @ ${(+r.prijs).toLocaleString('nl-BE')}`;
+  const bar = $('sigbar');
+  bar.className = 'sigbar ' + r.side; bar.style.display = 'flex';
+  bar.innerHTML = `<span style="font-size:22px">${r.side === 'buy' ? '▲' : '▼'}</span><span>NIEUW SIGNAAL · ${txt} <small>· SL ${r.sl} · TP ${r.tp} · ${r.actie}</small></span><span class="x">${new Date(r.tijd).toLocaleTimeString('nl-BE')} ✕</span>`;
+  bar.onclick = () => { bar.style.display = 'none'; };
+  void bar.offsetWidth;
+  clearTimeout(bar._t); bar._t = setTimeout(() => bar.style.display = 'none', 5 * 60 * 1000);
+  FLASHUNTIL = Date.now() + 60 * 1000; TITLEFLASH = `${r.side === 'buy' ? '🟢' : '🔴'} ${side} ${label}`;
+  beep(r.side);
+  if (OPT.desk && 'Notification' in window && Notification.permission === 'granted') {
+    try { new Notification('scalpR – nieuw signaal', {body: `${txt}\nSL ${r.sl} · TP ${r.tp} · ${r.actie}`, icon: '/static/icon-192.png', tag: 'scalpr-' + r.tijd}); } catch {}
+  }
+  setFavicon(true);
+}
+document.addEventListener('visibilitychange', () => { if (!document.hidden) FLASHUNTIL = Math.min(FLASHUNTIL, Date.now() + 5000); });
+let FAVIMG = null, FAVSTATE = '';
+function setFavicon(alert) {
+  const state = (alert ? 'a' : '') + (ST && ST.running ? 'r' : 'p') + (ST && ST.position_usd ? 'o' : '');
+  if (state === FAVSTATE) return; FAVSTATE = state;
+  const draw = () => {
+    const c = document.createElement('canvas'); c.width = c.height = 64; const g = c.getContext('2d');
+    g.drawImage(FAVIMG, 0, 0, 64, 64);
+    const col = alert ? '#f7931a' : ST && ST.running ? '#3fb950' : '#6e7681';
+    g.beginPath(); g.arc(52, 12, 11, 0, Math.PI * 2); g.fillStyle = '#0e1116'; g.fill();
+    g.beginPath(); g.arc(52, 12, 8, 0, Math.PI * 2); g.fillStyle = col; g.fill();
+    let l = document.querySelector('link[rel="icon"]'); l.type = 'image/png'; l.href = c.toDataURL('image/png');
+  };
+  if (FAVIMG && FAVIMG.complete) draw(); else { FAVIMG = new Image(); FAVIMG.onload = draw; FAVIMG.src = '/static/icon.svg'; }
+}
+function updateTitle() {
+  if (!ST) return;
+  if (Date.now() < FLASHUNTIL && TITLEFLASH) { document.title = (Math.floor(Date.now() / 1000) % 2 ? '🔔 ' : '⚡ ') + TITLEFLASH; return; }
+  if (FAVSTATE.startsWith('a')) setFavicon(false);
+  const price = ST.price ? Math.round(ST.price).toLocaleString('nl-BE') : '–';
+  const pnl = ST.pnl_today_usd != null ? `${ST.pnl_today_usd >= 0 ? '+' : '−'}$${Math.abs(ST.pnl_today_usd).toFixed(0)}` : '';
+  const pos = ST.position_usd ? (ST.position_usd > 0 ? ' · LONG' : ' · SHORT') : '';
+  const nOpen = Object.keys(ST.virtual || {}).length;
+  document.title = `${ST.running ? '●' : '⏸'} ${price} · ${pnl}${pos}${nOpen ? ` · ${nOpen} virt.` : ''} | scalpR`;
+}
+setInterval(updateTitle, 1000);
+
 async function loadSignals() {
   const t = await api('/api/signals'), lab = id => (STRATS.find(x => x.id === id) || {}).label || id;
-  $('signals').innerHTML = t.map(r => `<tr><td>${new Date(r.tijd).toLocaleString('nl-BE')}</td><td>${lab(r.strategie)}</td><td><span class="tag m-${r.modus}" style="border:1px solid">${r.modus}</span></td><td class="${r.side === 'buy' ? 'up' : 'dn'}">${r.side.toUpperCase()}</td><td>${r.prijs}</td><td>${r.sl}</td><td>${r.tp}</td><td>${r.actie}</td></tr>`).join('') || '<tr><td colspan="8" style="color:var(--mut)">Nog geen signalen – die komen enkel bij het sluiten van een 5m-candle</td></tr>';
+  const newest = t[0] ? t[0].tijd : '';
+  const fresh = LASTSIG === null ? [] : t.filter(r => r.tijd > LASTSIG);
+  LASTSIG = newest || LASTSIG || '';
+  fresh.slice().reverse().forEach(r => flashSignal(r, lab(r.strategie)));
+  const freshSet = new Set(fresh.map(r => r.tijd + r.strategie));
+  $('signals').innerHTML = t.map(r => `<tr class="${freshSet.has(r.tijd + r.strategie) ? 'newsig' : ''}"><td>${new Date(r.tijd).toLocaleString('nl-BE')}</td><td>${lab(r.strategie)}</td><td><span class="tag m-${r.modus}" style="border:1px solid">${r.modus}</span></td><td class="${r.side === 'buy' ? 'up' : 'dn'}">${r.side.toUpperCase()}</td><td>${r.prijs}</td><td>${r.sl}</td><td>${r.tp}</td><td>${r.actie}</td></tr>`).join('') || '<tr><td colspan="8" style="color:var(--mut)">Nog geen signalen – die komen enkel bij het sluiten van een 5m-candle</td></tr>';
 }
 
 // ---------- backtest ----------
