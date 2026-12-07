@@ -83,51 +83,75 @@ def test_all_strategies_backtest():
         assert r["trades"] >= 0
 
 
-def test_switch_strategy_and_reset_pnl():
+def login():
     cl = server.app.test_client()
     cl.post("/login", data={"pw": "testwachtwoord123"})
-    j = cl.get("/api/status").get_json()
-    csrf = j["csrf"]
-    assert {s["id"] for s in j["strategies"]} >= {"trend_pullback", "vwap_reversion", "bb_squeeze", "ny_orb"}
-    r = cl.post("/api/settings", json={"active": "bb_squeeze", "params": {"bb_squeeze": {"tp_r": 3}}},
-                headers={"X-CSRF": csrf}).get_json()
-    assert r["active"] == "bb_squeeze" and r["params"]["bb_squeeze"]["tp_r"] == 3
-    for n in range(300, 400):
+    return cl, cl.get("/api/status").get_json()["csrf"]
+
+
+def run_steps(a=260, b=400):
+    for n in range(a, b):
         deribit.Deribit.candles = lambda self, *a, n=n, **k: C[:n]
         server.engine.step()
+
+
+def test_modes_and_reset_pnl():
+    cl, csrf = login()
+    j = cl.get("/api/status").get_json()
+    assert {s["id"] for s in j["strategies"]} >= {"trend_pullback", "vwap_reversion", "bb_squeeze", "ny_orb"}
+    r = cl.post("/api/settings", json={"modes": {"bb_squeeze": "handelen", "ny_orb": "uit", "x": "handelen"},
+                                       "params": {"bb_squeeze": {"tp_r": 3}}}, headers={"X-CSRF": csrf}).get_json()
+    assert r["modes"]["bb_squeeze"] == "handelen" and r["modes"]["ny_orb"] == "uit" and "x" not in r["modes"]
+    assert r["params"]["bb_squeeze"]["tp_r"] == 3
+    run_steps(300, 400)
     server.engine.paper_eq = 10_123.0
     assert cl.post("/api/reset-pnl", json={}, headers={"X-CSRF": csrf}).get_json()["ok"]
     st = cl.get("/api/status").get_json()["status"]
     assert st["pnl_total_usd"] == 0 and st["equity_usd"] == 10_000.0 and st["pnl_since"]
-    assert not os.path.exists(os.path.join(os.environ["DATA_DIR"], "trades.csv"))
+    assert server.engine.virtual == {}
 
 
-def test_old_settings_format_migrates():
+def test_old_settings_formats_migrate():
     import json
     import engine
     json.dump({"risk": {"risk_pct": 1}, "strategy": {"tp_atr": 3.3}}, open(engine.SETTINGS_FILE, "w"))
     server.engine.load_settings()
     assert server.engine.settings["params"]["trend_pullback"]["tp_atr"] == 3.3
-    assert server.engine.settings["active"] == "trend_pullback"
+    assert server.engine.settings["modes"]["trend_pullback"] == "handelen"
+    json.dump({"active": "ny_orb", "params": {}}, open(engine.SETTINGS_FILE, "w"))
+    server.engine.load_settings()
+    m = server.engine.settings["modes"]
+    assert m["ny_orb"] == "handelen" and m["trend_pullback"] == "signaal"
 
 
-def test_stats_per_strategy_paper():
+def test_virtual_per_strategy_and_signals():
     import engine
     server.engine.reset_pnl()
-    server.engine.save_settings({"active": "trend_pullback"})
-    for n in range(260, 400):
-        deribit.Deribit.candles = lambda self, *a, n=n, **k: C[:n]
-        server.engine.step()
-    if server.engine.paper:
-        server.engine.flatten("test")
-    stats = engine.strategy_stats(server.engine.state["baseline_usd"])
-    assert stats and stats[0]["id"] == "trend_pullback" and stats[0]["trades"] >= 1
-    assert abs(sum(s["pnl_usd"] for s in stats) - (server.engine.paper_eq - 10_000)) < 0.05
+    server.engine.save_settings({"modes": {k: "signaal" for k in engine.strategies.STRATEGIES} | {"trend_pullback": "handelen"}})
+    run_steps()
+    stats = {x["id"]: x for x in engine.strategy_stats(server.engine.state["baseline_usd"])}
+    sigs = engine.read_signals()
+    assert sigs, "er moeten signalen gelogd zijn"
+    assert any(x["actie"] == "enkel signaal" for x in sigs)
+    assert stats["trend_pullback"]["echt"]["trades"] >= 1
+    virt_trades = sum((x["virtueel"] or {}).get("trades", 0) for x in stats.values())
+    assert virt_trades >= 2
+    # echte trades kwamen enkel van de strategie op 'handelen'
+    assert {r["strategie"] for r in engine.read_trades() if r["actie"] == "entry"} == {"trend_pullback"}
+
+
+def test_tick_and_forming():
+    server.engine.st["running"] = True
+    deribit.Deribit.candles = lambda self, *a, **k: C
+    server.engine.tick()
+    assert server.engine.st["last_tick"]
+    server.engine.st["running"] = False
 
 
 def test_live_exit_detection_and_btc_pnl(monkeypatch):
     """Testnet-flow met nep-API: entry, positie verdwijnt (SL/TP op Deribit), exit + PnL in journaal."""
     import engine
+    import strategies
 
     class FakeApi:
         def __init__(self):
@@ -146,23 +170,22 @@ def test_live_exit_detection_and_btc_pnl(monkeypatch):
     api = FakeApi()
     monkeypatch.setattr(e, "api", api)
     monkeypatch.setattr(e, "market", api)
-    e.state = {}
+    e.state, e.virtual, e.paper = {}, {}, None
     e.day_start_u = None
+    e.save_settings({"modes": {k: "uit" for k in strategies.STRATEGIES} | {"trend_pullback": "handelen"}})
     e.refresh_market(); e.refresh_account()
-    # forceer een signaal
-    monkeypatch.setitem(e.strat, "signal", lambda c, i, n, p: {"side": "buy", "sl": c[-1]["c"] * 0.99, "tp": c[-1]["c"] * 1.02})
+    monkeypatch.setitem(strategies.STRATEGIES["trend_pullback"], "signal",
+                        lambda c, i, n, p: {"side": "buy", "sl": c[-1]["c"] * 0.99, "tp": c[-1]["c"] * 1.02})
     e.st["trades_today"] = 0; e.st["halted_today"] = False
     e.step()
     assert e.state["open_trade"] and api.size > 0
-    # Deribit sluit de positie via TP: +0.002 BTC
-    api.size, api.eq_btc = 0, 1.002
+    api.size, api.eq_btc = 0, 1.002     # Deribit sluit via TP: +0.002 BTC
     e.refresh_account()
     assert e.state["open_trade"] is None
     last = engine.read_trades(1)[0]
     assert last["actie"] == "exit" and last["reden"] == "TP"
     assert abs(float(last["pnl_usd"]) - 0.002 * C[-1]["c"]) < 1
-    # BTC-koers stijgt zonder positie -> geen 'winst'
     before = e.st["pnl_total_usd"]
-    e.st["price"] *= 1.10
+    e.st["price"] *= 1.10                # koers stijgt zonder positie -> geen extra 'winst' in BTC
     e.refresh_account()
-    assert abs(e.st["pnl_total_usd"] - before * 1.10) < 1   # zelfde BTC-winst, enkel tegen nieuwe koers
+    assert abs(e.st["pnl_total_usd"] - before * 1.10) < 1

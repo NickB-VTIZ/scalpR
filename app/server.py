@@ -12,7 +12,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 import backtest
 import strategies
-from engine import LOG_BUFFER, MODE, Engine, read_trades, setup_logging, strategy_stats
+from engine import LOG_BUFFER, MODE, TICK_SECONDS, Engine, read_signals, read_trades, setup_logging, strategy_stats
 
 setup_logging()
 log = logging.getLogger("server")
@@ -119,6 +119,12 @@ def trades():
     return jsonify(read_trades())
 
 
+@app.get("/api/signals")
+@auth
+def signals():
+    return jsonify(read_signals())
+
+
 @app.get("/api/logs")
 @auth
 def logs():
@@ -174,8 +180,8 @@ def run_backtest():
     days = int(min(max(int(body.get("days", 60)), 7), 365))
     taker, maker = float(body.get("taker", 0.05)), float(body.get("maker", 0.0))
 
-    which = body.get("strategy", "active")
-    names = list(strategies.STRATEGIES) if which == "all" else [engine.settings["active"]]
+    which = body.get("strategy", "enabled")
+    names = list(strategies.STRATEGIES) if which == "all" else (engine.enabled() or list(strategies.STRATEGIES))
 
     def job():
         backtest_state.update(running=True, result=None, error=None)
@@ -212,11 +218,10 @@ def market_refresher():
     """Houdt prijs/positie/equity actueel voor de UI, ook als de engine gepauzeerd is."""
     while True:
         try:
-            engine.refresh_market()
-            engine.refresh_account()
+            engine.tick()
         except Exception as e:
             engine.st["error"] = f"refresh: {e}"
-        time.sleep(15)
+        time.sleep(TICK_SECONDS)
 
 
 threading.Thread(target=market_refresher, daemon=True).start()

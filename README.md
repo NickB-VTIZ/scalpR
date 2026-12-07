@@ -44,7 +44,23 @@ Tests lokaal: `pip install -r requirements.txt pytest && pytest -q tests`
 | Bollinger-squeeze breakout | Uitbraak met volume na een periode van lage volatiliteit |
 | NY opening-range breakout | Uitbraak uit de range van de eerste 30 min na 9:30 New York |
 
-Vergelijk ze eerst met de backtest ("Alle strategieën vergelijken") voor je er één activeert.
+Per strategie kies je een modus:
+- **uit**
+- **signaal**: meldt signalen en houdt een *virtuele* positie bij (eigen papieren rekening van $10.000)
+- **handelen**: zoals signaal, en opent ook echte orders
+
+Deribit kent per account één nettopositie op BTC-PERPETUAL, dus er is maximaal **één echte positie tegelijk**:
+het eerste bevestigde signaal van een strategie op "handelen" opent ze. De tabel "Resultaat per strategie"
+toont virtuele en echte resultaten naast elkaar.
+
+Signalen worden bevestigd bij het sluiten van een 5m-candle. Daarnaast volgt een monitor elke 15 s de markt
+(stops/targets/tijdstop en signalen "in vorming").
+
+Vergelijk de strategieën eerst met de backtest ("Alle strategieën vergelijken").
+
+## Meldingen
+Zet `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` en/of `NTFY_URL` in `.env` (daarna `docker compose up -d`).
+Je krijgt dan een bericht bij elk signaal, elke echte entry/exit, en bij fouten of de dagelijkse verliesgrens.
 
 ## Interface
 Live prijs, equity, PnL, positie met SL/TP · 5m-grafiek met EMA 21/50/200 · start / pauze / **noodstop**

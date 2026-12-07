@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.3.0
+- Meerdere strategieën tegelijk: per strategie modus uit / signaal / handelen.
+- Elke ingeschakelde strategie houdt een virtuele positie bij; resultaattabel toont virtueel én echt.
+- Max. één echte positie tegelijk (Deribit: één nettopositie per instrument); eerste signaal wint.
+- Signalenlijst met wat er met elk signaal gebeurde.
+- Live monitor elke 15 s: stops/targets binnen de candle, tijdstop, signalen "in vorming".
+- Meldingen via Telegram en/of ntfy.
+
 ## 1.2.0
 - Duidelijke status: groene balk "Bot draait" met strategie, laatste controle + resultaat en
   aftelling tot de volgende candle-close. Start/Pauze-knoppen tonen hun toestand, melding bij klikken.

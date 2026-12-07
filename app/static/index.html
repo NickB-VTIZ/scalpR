@@ -52,6 +52,9 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
 .bt b{display:block;font-size:13px;margin-bottom:4px}
 .sel{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:8px;font:inherit}
 .bttab td,.bttab th{text-align:right}.bttab td:first-child,.bttab th:first-child{text-align:left}
+.mrow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)}
+.mrow select{width:auto;padding:5px 6px}.m-handelen{border-color:#238636!important;color:var(--up)!important}.m-signaal{border-color:#1f6feb!important;color:#58a6ff!important}.m-uit{color:var(--mut)!important}
+.tag{font-size:11px;padding:2px 7px;border-radius:99px;background:#21262d;color:var(--mut)}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .row input{width:80px;background:var(--bg);border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:6px}
 </style>
@@ -87,18 +90,21 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
   </section>
 
   <section class="card side">
-    <h2>Strategie</h2>
-    <select id="stratSel" class="sel"></select>
-    <div id="stratDesc" style="color:var(--mut);font-size:12px;margin:8px 0 4px;line-height:1.5"></div>
-    <details><summary>Parameters van deze strategie</summary><div class="form" id="stratForm"></div></details>
+    <h2>Strategieën</h2>
+    <div id="modes"></div>
+    <div class="warn" style="margin-top:6px">Uit = niets · Signaal = melden + virtuele positie · Handelen = ook echte orders (max. 1 echte positie tegelijk; eerste signaal wint).</div>
+    <details style="margin-top:6px"><summary>Parameters bewerken</summary>
+      <select id="stratSel" class="sel"></select>
+      <div id="stratDesc" style="color:var(--mut);font-size:12px;margin:8px 0;line-height:1.5"></div>
+      <div class="form" id="stratForm"></div></details>
     <h2 style="margin-top:16px">Risico</h2>
     <div class="form" id="riskForm"></div>
     <button class="go" id="bSave" style="margin-top:12px;width:100%">Opslaan</button>
-    <div class="warn">Wijzigingen gelden vanaf de volgende candle. De modus (dry/testnet/live) kan enkel in de container-instellingen worden gewijzigd.</div>
+    <div class="warn">Wijzigingen gelden meteen voor de monitor en vanaf de volgende candle-close voor nieuwe signalen. De modus (dry/testnet/live) kan enkel in de container-instellingen worden gewijzigd.</div>
   </section>
 
   <section class="card full">
-    <h2>Resultaat per strategie <span style="text-transform:none;letter-spacing:0">(gerealiseerd, sinds laatste PnL-reset)</span></h2>
+    <h2>Resultaat per strategie <span style="text-transform:none;letter-spacing:0">(sinds laatste PnL-reset · virtueel = elke strategie haar eigen papieren positie op $10.000)</span></h2>
     <div class="tw"><table class="bttab" id="stats"></table></div>
   </section>
 
@@ -107,14 +113,19 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
     <div class="row">Dagen <input id="btDays" type="number" value="60" min="7" max="365">
       Taker % <input id="btTaker" type="number" value="0.05" step="0.005">
       Maker % <input id="btMaker" type="number" value="0" step="0.005">
-      <select id="btWhich" class="sel" style="width:auto"><option value="active">Actieve strategie</option><option value="all">Alle strategieën vergelijken</option></select>
+      <select id="btWhich" class="sel" style="width:auto"><option value="enabled">Ingeschakelde strategieën</option><option value="all">Alle strategieën vergelijken</option></select>
       <button id="bBt">Start backtest</button><span id="btStatus" style="color:var(--mut)"></span></div>
     <div class="tw" style="margin-top:12px"><table class="bttab" id="btRes"></table></div>
     <div class="warn">Volledig / 1e helft / 2e helft = netto % na fees. Een strategie is pas interessant als beide helften positief zijn en de profit factor duidelijk boven 1 ligt.</div>
   </section>
 
+  <section class="card full">
+    <h2>Signalen <span style="text-transform:none;letter-spacing:0" id="notifyInfo"></span></h2>
+    <div class="tw"><table><thead><tr><th>Tijd</th><th>Strategie</th><th>Modus</th><th>Kant</th><th>Prijs</th><th>SL</th><th>TP</th><th>Wat gebeurde er</th></tr></thead><tbody id="signals"></tbody></table></div>
+  </section>
+
   <section class="card half">
-    <h2>Trades</h2>
+    <h2>Echte trades</h2>
     <div class="tw"><table><thead><tr><th>Tijd</th><th>Actie</th><th>Kant</th><th>USD</th><th>Prijs</th><th>SL</th><th>TP</th><th>Strategie / reden</th><th>PnL</th></tr></thead><tbody id="trades"></tbody></table></div>
   </section>
   <section class="card half">
@@ -141,7 +152,10 @@ function renderRunbar() {
   let cd = '…';
   if (ST.next_check) { const left = Math.max(0, Math.round((ST.next_check - (Date.now() + CLOCK)) / 1000)); cd = left ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'nu…'; }
   el.className = 'runbar on';
-  el.innerHTML = `<span><b class="up">● Bot draait</b> sinds ${hm(ST.started_at)}</span><span>Strategie: <b>${ST.strategy || (STRATS.find(x => x.id === SETTINGS.active) || {}).label}</b></span><span>Laatste controle: <b>${hm(ST.last_check)}</b> – ${ST.last_result || '…'}</span><span>Volgende controle (bij candle-close) over <span class="cd">${cd}</span></span>`;
+  const m = SETTINGS.modes, nH = Object.values(m).filter(v => v === 'handelen').length, nS = Object.values(m).filter(v => v === 'signaal').length;
+  const form = (ST.forming || []).map(f => `${f.label} ${f.side.toUpperCase()}`).join(', ');
+  el.innerHTML = `<span><b class="up">● Bot draait</b> sinds ${hm(ST.started_at)}</span><span><b>${nH}</b> handelen · <b>${nS}</b> signaal</span><span>Live monitor: <b>${hm(ST.last_tick)}</b> (elke 15 s)</span><span>Candle-controle: <b>${hm(ST.last_check)}</b> – ${ST.last_result || '…'}</span><span>Volgende candle-close over <span class="cd">${cd}</span></span>` +
+    (form ? `<span>In vorming: <b style="color:var(--acc)">${form}</b> <span class="tag">bevestiging bij candle-close</span></span>` : '');
 }
 setInterval(renderRunbar, 1000);
 
@@ -154,9 +168,13 @@ async function api(path, opts = {}) {
 }
 const post = (p, body = {}) => api(p, {method: 'POST', body: JSON.stringify(body)});
 
+function buildModes() {
+  $('modes').innerHTML = STRATS.map(x => { const m = SETTINGS.modes[x.id]; return `<div class="mrow"><span title="${x.description}">${x.label}</span><select class="sel m-${m}" data-mode="${x.id}">${['uit', 'signaal', 'handelen'].map(o => `<option ${o === m ? 'selected' : ''}>${o}</option>`).join('')}</select></div>`; }).join('');
+  document.querySelectorAll('[data-mode]').forEach(e => e.onchange = () => { e.className = 'sel m-' + e.value; });
+}
 function buildStrat() {
   const st = STRATS.find(x => x.id === SEL);
-  $('stratDesc').textContent = st.description + (SEL === SETTINGS.active ? '' : '  (nog niet actief – klik Opslaan)');
+  $('stratDesc').textContent = st.description;
   const el = $('stratForm'); el.innerHTML = '';
   for (const prm of st.params) {
     el.insertAdjacentHTML('beforeend', `<label for="p_${prm.key}">${prm.label}</label><input id="p_${prm.key}" data-p="${prm.key}" type="number" step="any" value="${SETTINGS.params[SEL][prm.key]}">`);
@@ -177,12 +195,13 @@ async function loadStatus() {
   CSRF = j.csrf; LIMITS = j.limits;
   const s = j.status; ST = s; CLOCK = j.server_time - Date.now();
   $('bStart').disabled = s.running; $('bStop').disabled = !s.running;
-  renderStats(j.stats); renderRunbar();
   if (!SETTINGS) {
-    SETTINGS = j.settings; STRATS = j.strategies; SEL = SETTINGS.active;
+    SETTINGS = j.settings; STRATS = j.strategies; SEL = STRATS[0].id; buildModes();
+    $('notifyInfo').textContent = s.notify && s.notify.length ? `· meldingen via ${s.notify.join(' + ')}` : '· meldingen: niet ingesteld (zie README)';
     $('stratSel').innerHTML = STRATS.map(x => `<option value="${x.id}">${x.label}</option>`).join('');
     $('stratSel').value = SEL; buildStrat(); buildForm($('riskForm'), SETTINGS.risk, 'risk');
   }
+  renderStats(j.stats); renderRunbar();
   $('mode').textContent = s.mode.toUpperCase() + (s.mode === 'dry' ? ' · papier' : s.mode === 'live' ? ' · ECHT GELD' : ' · nepgeld');
   $('mode').className = 'badge ' + s.mode;
   $('run').innerHTML = s.running ? '<span class="dot"></span>' + (s.halted_today ? 'GESTOPT VANDAAG' : 'ACTIEF') : 'GEPAUZEERD';
@@ -194,7 +213,7 @@ async function loadStatus() {
   $('kTot').textContent = (s.pnl_total_usd >= 0 ? '+' : '') + usd(s.pnl_total_usd, 2);
   $('kTot').className = 'v ' + (s.pnl_total_usd >= 0 ? 'up' : 'dn');
   $('kSince').textContent = s.pnl_since ? 'sinds ' + new Date(s.pnl_since).toLocaleString('nl-BE') : '';
-  $('kPos').innerHTML = s.position_usd ? `<span class="${s.position_usd > 0 ? 'up' : 'dn'}">${s.position_usd > 0 ? 'LONG' : 'SHORT'} ${usd(Math.abs(s.position_usd))}</span><div style="font-size:12px;color:var(--mut)">@ ${usd(s.avg_price, 1)}${s.sl ? ' · SL ' + s.sl + ' · TP ' + s.tp : ''}</div>` : 'flat';
+  $('kPos').innerHTML = s.position_usd ? `<span class="${s.position_usd > 0 ? 'up' : 'dn'}">${s.position_usd > 0 ? 'LONG' : 'SHORT'} ${usd(Math.abs(s.position_usd))}</span><div style="font-size:12px;color:var(--mut)">${s.open_trade ? s.open_trade.label + ' · ' : ''}@ ${usd(s.avg_price, 1)}${s.sl ? ' · SL ' + s.sl + ' · TP ' + s.tp : ''}</div>` : 'flat';
   $('kInd').textContent = `${s.trend ?? '–'} · ${s.rsi ?? '–'} · ${s.atr ?? '–'}`;
   $('kTr').textContent = `${s.trades_today} / ${SETTINGS.risk.max_trades_day}`;
   $('err').style.display = s.error ? 'block' : 'none';
@@ -245,10 +264,17 @@ async function drawChart() {
 
 function renderStats(list) {
   const pct = v => v == null ? '–' : `<span class="${v >= 0 ? 'up' : 'dn'}">${v > 0 ? '+' : ''}${v}%</span>`;
-  const rows = STRATS.map(st => list.find(x => x.id === st.id) || {id: st.id, label: st.label, trades: 0});
-  rows.sort((a, b) => (b.pnl_usd || 0) - (a.pnl_usd || 0));
-  $('stats').innerHTML = '<thead><tr><th>Strategie</th><th>Trades</th><th>Winrate</th><th>PnL</th><th>PnL %</th></tr></thead><tbody>' +
-    rows.map(x => `<tr class="${SETTINGS && x.id === SETTINGS.active ? 'act' : ''}"><td>${x.label}${SETTINGS && x.id === SETTINGS.active ? ' <span class="badge run" style="font-size:10px">actief</span>' : ''}</td><td>${x.trades}</td><td>${x.trades ? x.winrate + '%' : '–'}</td><td class="${x.pnl_usd > 0 ? 'up' : x.pnl_usd < 0 ? 'dn' : ''}">${x.trades ? (x.pnl_usd > 0 ? '+' : '') + usd(x.pnl_usd, 2) : '–'}</td><td>${x.trades ? pct(x.pnl_pct) : '–'}</td></tr>`).join('') + '</tbody>';
+  const money = v => `<span class="${v > 0 ? 'up' : v < 0 ? 'dn' : ''}">${v > 0 ? '+' : ''}${usd(v, 2)}</span>`;
+  const rows = [...list].sort((a, b) => ((b.virtueel || {}).pnl_pct || 0) - ((a.virtueel || {}).pnl_pct || 0));
+  $('stats').innerHTML = '<thead><tr><th>Strategie</th><th>Modus</th><th>Virt. trades</th><th>Virt. winrate</th><th>Virt. PnL %</th><th>Open (virt.)</th><th>Echte trades</th><th>Echte PnL</th><th>Echte PnL %</th></tr></thead><tbody>' +
+    rows.map(x => { const v = x.virtueel || {trades: 0}, e = x.echt || {trades: 0}, m = SETTINGS.modes[x.id], o = (ST.virtual || {})[x.id];
+      return `<tr><td>${x.label}</td><td><span class="tag m-${m}" style="border:1px solid">${m}</span></td><td>${v.trades}</td><td>${v.trades ? v.winrate + '%' : '–'}</td><td>${v.trades ? pct(v.pnl_pct) : '–'}</td>` +
+      `<td>${o ? `<span class="${o.side === 'buy' ? 'up' : 'dn'}">${o.side.toUpperCase()}</span> ${money(o.pnl_usd)}` : '–'}</td><td>${e.trades}</td><td>${e.trades ? money(e.pnl_usd) : '–'}</td><td>${e.trades ? pct(e.pnl_pct) : '–'}</td></tr>`; }).join('') + '</tbody>';
+}
+
+async function loadSignals() {
+  const t = await api('/api/signals'), lab = id => (STRATS.find(x => x.id === id) || {}).label || id;
+  $('signals').innerHTML = t.map(r => `<tr><td>${new Date(r.tijd).toLocaleString('nl-BE')}</td><td>${lab(r.strategie)}</td><td><span class="tag m-${r.modus}" style="border:1px solid">${r.modus}</span></td><td class="${r.side === 'buy' ? 'up' : 'dn'}">${r.side.toUpperCase()}</td><td>${r.prijs}</td><td>${r.sl}</td><td>${r.tp}</td><td>${r.actie}</td></tr>`).join('') || '<tr><td colspan="8" style="color:var(--mut)">Nog geen signalen – die komen enkel bij het sluiten van een 5m-candle</td></tr>';
 }
 
 function renderBt(r) {
@@ -283,11 +309,12 @@ $('bPanic').onclick = async () => {
 };
 $('stratSel').onchange = () => { SEL = $('stratSel').value; buildStrat(); };
 $('bSave').onclick = async () => {
-  const body = {risk: {}, active: SEL, params: {[SEL]: {}}};
+  const modes = {}; document.querySelectorAll('[data-mode]').forEach(e => modes[e.dataset.mode] = e.value);
+  const body = {risk: {}, modes, params: {[SEL]: {}}};
   document.querySelectorAll('[data-g="risk"]').forEach(i => body.risk[i.dataset.k] = Number(i.value));
   document.querySelectorAll('[data-p]').forEach(i => body.params[SEL][i.dataset.p] = Number(i.value));
   try {
-    SETTINGS = await post('/api/settings', body); SEL = SETTINGS.active; buildStrat(); buildForm($('riskForm'), SETTINGS.risk, 'risk');
+    SETTINGS = await post('/api/settings', body); buildModes(); buildStrat(); buildForm($('riskForm'), SETTINGS.risk, 'risk');
     $('bSave').textContent = 'Opgeslagen ✓'; setTimeout(() => $('bSave').textContent = 'Opslaan', 1500);
   } catch (e) { alert(e.message); }
 };
@@ -302,7 +329,7 @@ $('bBt').onclick = async () => {
   catch (e) { $('btStatus').textContent = e.message; }
 };
 
-async function tick() { try { await loadStatus(); await Promise.all([drawChart(), loadTrades(), loadLogs()]); } catch (e) { console.error(e); } }
+async function tick() { try { await loadStatus(); await Promise.all([drawChart(), loadTrades(), loadSignals(), loadLogs()]); } catch (e) { console.error(e); } }
 tick(); pollBt(); setInterval(tick, 10000); addEventListener('resize', drawChart);
 </script>
 </body>
