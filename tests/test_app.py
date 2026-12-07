@@ -47,3 +47,16 @@ def test_api_auth_csrf_and_limits():
     r = cl.post("/api/settings", json={"risk": {"risk_pct": 50}}, headers={"X-CSRF": csrf}).get_json()
     assert r["risk"]["risk_pct"] <= 2
     assert cl.post("/api/panic", headers={"X-CSRF": csrf}).get_json()["ok"]
+
+
+def test_auth_json_overrides_env():
+    import auth
+    auth.set_password("Ab$cd!ef#12xyz")
+    try:
+        cl = server.app.test_client()
+        r = cl.post("/login", data={"pw": "testwachtwoord123"})
+        assert "e=fout" in r.headers["Location"]
+        r = cl.post("/login", data={"pw": "Ab$cd!ef#12xyz"})
+        assert r.headers["Location"] == "/"
+    finally:
+        os.remove(auth.AUTH_FILE)

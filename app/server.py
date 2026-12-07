@@ -1,5 +1,4 @@
 """Webinterface voor de BTC-scalper (Flask). Draait samen met de engine in één container."""
-import hmac
 import logging
 import os
 import secrets
@@ -16,9 +15,11 @@ from strategy import Params
 setup_logging()
 log = logging.getLogger("server")
 
-PASSWORD = os.getenv("UI_PASSWORD", "").strip().strip("\"'").strip()
-if len(PASSWORD) < 10:
-    raise SystemExit("Stel UI_PASSWORD in (minstens 10 tekens)")
+import auth as pwauth
+
+if not pwauth.source():
+    raise SystemExit("Geen wachtwoord: zet UI_PASSWORD in .env of voer 'python passwd.py' uit in de container")
+log.info(f"Wachtwoord voor de webinterface komt uit {pwauth.source()}")
 
 app = Flask(__name__, static_folder="static")
 app.secret_key = os.getenv("SECRET_KEY") or secrets.token_hex(32)
@@ -53,7 +54,7 @@ def login():
     n, t = fails.get(ip, (0, 0))
     if n >= 5 and time.time() - t < 900:
         return redirect("/?e=geblokkeerd")
-    if hmac.compare_digest(request.form.get("pw", "").strip().encode(), PASSWORD.encode()):
+    if pwauth.check(request.form.get("pw", "")):
         session.clear()
         session.update(ok=True, csrf=secrets.token_hex(16))
         session.permanent = True

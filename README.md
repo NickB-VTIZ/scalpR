@@ -15,6 +15,10 @@ sudo docker compose pull && sudo docker compose up -d
 Voeg daarna `apps.config.snippet.json` toe aan `/volume1/docker/apps.config.json` (array `apps`).
 Vanaf dan bijwerken/terugrollen via het dashboard.
 
+## Wachtwoord
+Aanbevolen: `sudo docker exec -it scalpr python passwd.py` (gehasht in `./data/auth.json`, geen herstart nodig,
+heeft voorrang op `UI_PASSWORD`). In `.env` wordt een `$` door Docker Compose weggehaald.
+
 Bereikbaar op `http://10.18.0.1:3020`. Voor lokaal http: `COOKIE_SECURE=false`.
 Via de tunnel: zet er **Cloudflare Access** voor, want deze interface kan posities openen en sluiten.
 
