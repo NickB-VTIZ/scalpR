@@ -53,6 +53,9 @@ main{padding:20px;display:grid;align-items:start;gap:16px;grid-template-columns:
 .ctoggles label{display:flex;align-items:center;gap:5px;font-size:12px;padding:3px 9px;border:1px solid var(--line);border-radius:99px;cursor:pointer;user-select:none}
 .ctoggles input{display:none}.ctoggles label.off{opacity:.4}
 .ctoggles .sw{width:9px;height:9px;border-radius:50%}
+.chclock{position:absolute;top:6px;left:8px;z-index:3;font-size:12px;color:var(--mut);background:rgba(14,17,22,.75);padding:3px 8px;border-radius:6px;pointer-events:none;font-variant-numeric:tabular-nums}
+.chclock b{color:var(--txt)}
+.chcd{position:absolute;right:0;z-index:3;font-size:11px;font-weight:600;color:#111;background:#f7931a;padding:1px 5px;border-radius:3px;pointer-events:none;font-variant-numeric:tabular-nums;display:none}
 .cinfo{font-size:12px;color:var(--mut);margin-top:8px;min-height:16px}
 .up{color:var(--up)}.dn{color:var(--dn)}
 .form{display:grid;grid-template-columns:1fr 110px;gap:8px 10px;align-items:center}
@@ -323,6 +326,7 @@ function saveShow() { try { localStorage.setItem('scalpr_show', JSON.stringify(S
 
 function initChart() {
   const el = $('chart');
+  el.insertAdjacentHTML('beforeend', '<div class="chclock" id="chClock"></div><div class="chcd" id="chCd"></div>');
   CH = LWC.createChart(el, {
     autoSize: true,
     layout: {background: {color: 'transparent'}, textColor: '#8b949e', fontFamily: 'system-ui, sans-serif'},
@@ -378,6 +382,27 @@ function applyChart(full) {
 }
 
 let CHTF = (() => { try { return localStorage.getItem('scalpr_chtf') || '5'; } catch { return '5'; } })();
+// klok + aftelling tot de volgende candle (zoals TradingView)
+function chartClock() {
+  if (!CH || !CDATA || !CDATA.candles.length) return;
+  const now = Date.now() + (CLOCK || 0), tfs = ({'1D': 1440}[CDATA.tf || CHTF] || +(CDATA.tf || CHTF)) * 60;
+  const last = CDATA.candles[CDATA.candles.length - 1];
+  let next = (last.time + tfs) * 1000;
+  while (next <= now) next += tfs * 1000;                 // data nog niet ververst
+  const left = Math.max(0, Math.floor((next - now) / 1000));
+  const hh = Math.floor(left / 3600), mm = Math.floor(left % 3600 / 60), ss = left % 60;
+  const cd = (hh ? hh + ':' + String(mm).padStart(2, '0') : mm) + ':' + String(ss).padStart(2, '0');
+  const tfl = TFLAB[CDATA.tf || CHTF] || '';
+  $('chClock').innerHTML = `<b>${new Date(now).toLocaleTimeString('nl-BE')}</b> · volgende ${tfl}-candle over <b>${cd}</b>`;
+  // aftelling onder het prijslabel op de rechteras
+  const y = CS.priceToCoordinate(ST && ST.price ? ST.price : last.close), el = $('chCd');
+  if (y == null) { el.style.display = 'none'; return; }
+  const w = CH.priceScale('right').width();
+  el.style.display = 'block'; el.style.top = (y + 10) + 'px'; el.style.width = w + 'px'; el.style.textAlign = 'center';
+  el.textContent = cd;
+}
+setInterval(chartClock, 1000);
+
 async function drawChart(reset) {
   const d = await api('/api/chart?tf=' + CHTF);
   if (!d.candles) return;

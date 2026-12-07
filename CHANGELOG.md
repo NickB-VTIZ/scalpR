@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.5
+- Grafiek: huidige tijd en aftelling tot de volgende candle (linksboven), plus aftelling onder het
+  prijslabel op de rechteras, zoals op TradingView. Volgt de gekozen grafiek-timeframe.
+
 ## 1.9.4
 - Standaard risico per trade 4% (bestaande instellingen worden eenmalig op 4% gezet).
 - Risicoplafond standaard 10% en nooit lager dan 4%, zodat .env niet aangepast hoeft te worden.
