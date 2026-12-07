@@ -69,3 +69,8 @@ def test_cookie_secure_auto():
     r = cl.post("/login", data={"pw": "testwachtwoord123"},
                 headers={"X-Forwarded-Proto": "https"})      # via cloudflared
     assert "Secure" in r.headers["Set-Cookie"]
+
+
+def test_no_cache_headers():
+    r = server.app.test_client().get("/")
+    assert "no-store" in r.headers["Cache-Control"]

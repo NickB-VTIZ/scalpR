@@ -58,6 +58,14 @@ def auth(f):
     return w
 
 
+@app.after_request
+def no_cache(resp):
+    # Nooit laten cachen door Cloudflare of de browser: "/" verschilt per login-status
+    resp.headers["Cache-Control"] = "no-store, private"
+    resp.headers["Vary"] = "Cookie"
+    return resp
+
+
 @app.get("/")
 def index():
     return send_from_directory("static", "index.html" if session.get("ok") else "login.html")

@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.4
+- `Cache-Control: no-store` op alle antwoorden, zodat Cloudflare de loginpagina niet cachet
+  (anders bleef je na inloggen via de tunnel op het loginscherm).
+
 ## 1.0.3
 - Login bleef hangen op het loginscherm via http://NAS-IP:3020: cookie-instelling `COOKIE_SECURE=auto`
   (standaard) kiest nu zelf Secure via https/tunnel en gewoon via http. SameSite=Lax.
