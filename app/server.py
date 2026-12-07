@@ -16,7 +16,7 @@ from strategy import Params
 setup_logging()
 log = logging.getLogger("server")
 
-PASSWORD = os.getenv("UI_PASSWORD", "")
+PASSWORD = os.getenv("UI_PASSWORD", "").strip().strip("\"'").strip()
 if len(PASSWORD) < 10:
     raise SystemExit("Stel UI_PASSWORD in (minstens 10 tekens)")
 
@@ -53,7 +53,7 @@ def login():
     n, t = fails.get(ip, (0, 0))
     if n >= 5 and time.time() - t < 900:
         return redirect("/?e=geblokkeerd")
-    if hmac.compare_digest(request.form.get("pw", ""), PASSWORD):
+    if hmac.compare_digest(request.form.get("pw", "").strip().encode(), PASSWORD.encode()):
         session.clear()
         session.update(ok=True, csrf=secrets.token_hex(16))
         session.permanent = True
