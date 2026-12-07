@@ -4,6 +4,7 @@
 Nieuwe strategie toevoegen: maak een Params-dataclass (met max_bars + min_atr_pct),
 een prepare()- en signal()-functie en zet ze in STRATEGIES.
 """
+import math
 from dataclasses import asdict, dataclass, field, fields
 from datetime import datetime, timezone
 from zoneinfo import ZoneInfo
@@ -210,6 +211,77 @@ def orb_signal(candles, ind, i, p):
     return None
 
 
+# ---------------- 5. Mean Reversion Channel (MRC) ----------------
+def supersmoother(values, n):
+    """Ehlers 2-pole SuperSmoother."""
+    a1 = math.exp(-1.414 * math.pi / n)
+    c2 = 2 * a1 * math.cos(1.414 * math.pi / n)
+    c3 = -a1 * a1
+    c1 = 1 - c2 - c3
+    out = []
+    for i, x in enumerate(values):
+        if i < 2:
+            out.append(x)
+        else:
+            out.append(c1 * (x + values[i - 1]) / 2 + c2 * out[i - 1] + c3 * out[i - 2])
+    return out
+
+
+@dataclass
+class MrcParams:
+    length: int = P(200, "Lengte gemiddelde (SuperSmoother)")
+    inner_mult: float = P(1.0, "Binnenkanaal ×")
+    outer_mult: float = P(2.415, "Buitenkanaal ×")
+    atr_len: int = P(14, "ATR-lengte")
+    sl_atr: float = P(0.5, "Stop voorbij de extreme candle (× ATR)")
+    target: int = P(1, "Target: 1 = gemiddelde, 2 = binnenkanaal")
+    max_tp_atr: float = P(2.5, "Target max. (× ATR)")
+    min_tp_atr: float = P(1.0, "Min. afstand tot target (× ATR)")
+    min_atr_pct: float = P(0.06, "Min. ATR (% prijs)")
+    max_bars: int = P(36, "Tijdstop (candles)")
+
+
+def mrc_prepare(candles, p):
+    src = [(c["h"] + c["l"] + c["c"]) / 3 for c in candles]
+    tr = [candles[0]["h"] - candles[0]["l"]] + [
+        max(c["h"] - c["l"], abs(c["h"] - candles[i - 1]["c"]), abs(c["l"] - candles[i - 1]["c"]))
+        for i, c in enumerate(candles) if i > 0]
+    mean = supersmoother(src, p.length)
+    rng = supersmoother(tr, p.length)
+    k = math.pi
+    return {"mean": mean,
+            "up1": [m + r * k * p.inner_mult for m, r in zip(mean, rng)],
+            "lo1": [m - r * k * p.inner_mult for m, r in zip(mean, rng)],
+            "up2": [m + r * k * p.outer_mult for m, r in zip(mean, rng)],
+            "lo2": [m - r * k * p.outer_mult for m, r in zip(mean, rng)],
+            "atr": atr(candles, p.atr_len)}
+
+
+def mrc_signal(candles, ind, i, p):
+    """Long: vorige candle sloot onder het buitenkanaal, deze sluit er weer boven (terugkeer).
+    Short: omgekeerd. Target richting gemiddelde, stop voorbij de extreme candle."""
+    if i < max(p.length // 2, 30):
+        return None
+    c, pc, a = candles[i]["c"], candles[i - 1]["c"], ind["atr"][i]
+    if a / c * 100 < p.min_atr_pct:
+        return None
+    tgt_long = ind["mean"][i] if p.target == 1 else ind["lo1"][i]
+    tgt_short = ind["mean"][i] if p.target == 1 else ind["up1"][i]
+    if pc < ind["lo2"][i - 1] and c > ind["lo2"][i]:
+        low = min(x["l"] for x in candles[i - 2:i + 1])
+        tp = min(tgt_long, c + p.max_tp_atr * a)
+        if tp - c < p.min_tp_atr * a:
+            return None
+        return {"side": "buy", "sl": min(low - p.sl_atr * a, c - 0.5 * a), "tp": tp}
+    if pc > ind["up2"][i - 1] and c < ind["up2"][i]:
+        high = max(x["h"] for x in candles[i - 2:i + 1])
+        tp = max(tgt_short, c - p.max_tp_atr * a)
+        if c - tp < p.min_tp_atr * a:
+            return None
+        return {"side": "sell", "sl": max(high + p.sl_atr * a, c + 0.5 * a), "tp": tp}
+    return None
+
+
 # ---------------- register ----------------
 TREND_LABELS = {
     "ema_fast": "EMA snel", "ema_slow": "EMA traag", "ema_trend": "EMA trend", "rsi_len": "RSI-lengte",
@@ -233,6 +305,12 @@ STRATEGIES = {
         "label": "Bollinger-squeeze breakout",
         "description": "Na een periode van lage volatiliteit (smalle banden) een uitbraak met verhoogd volume volgen.",
         "params": SqueezeParams, "prepare": sq_prepare, "signal": sq_signal,
+    },
+    "mrc": {
+        "label": "Mean Reversion Channel",
+        "description": "Kanaal rond een SuperSmoother-gemiddelde (binnen- en buitenkanaal, cf. MRC op TradingView). "
+                       "Instap wanneer de koers terug binnen het buitenkanaal sluit; target richting het gemiddelde.",
+        "params": MrcParams, "prepare": mrc_prepare, "signal": mrc_signal,
     },
     "ny_orb": {
         "label": "NY opening-range breakout",

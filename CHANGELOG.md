@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.6.0
+- Nieuwe strategie: Mean Reversion Channel (SuperSmoother-gemiddelde met binnen- en buitenkanaal).
+  Instap bij terugkeer binnen het buitenkanaal, target richting gemiddelde of binnenkanaal.
+  Kanaal ook zichtbaar in de grafiek. Standaard op "signaal".
+
 ## 1.5.0
 - Backtest op elke timeframe (1m–1d), tot 730 dagen, met candle-cache op de NAS.
 - Backtest "alles samen" zoals live (één positie, eerste signaal wint) met bijdrage per bron.

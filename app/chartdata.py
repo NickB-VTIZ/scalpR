@@ -6,12 +6,12 @@ from datetime import datetime
 
 import strategies
 import tweets
-from strategies import orb_prepare, session_vwap, sq_prepare
+from strategies import mrc_prepare, orb_prepare, session_vwap, sq_prepare
 from strategy import ema
 
 COLORS = {"trend_pullback": "#58a6ff", "vwap_reversion": "#e3b341",
-          "bb_squeeze": "#a371f7", "ny_orb": "#39c5cf", "crypto_ed": "#ff7bd5", "echt": "#ffffff"}
-SHORT = {"trend_pullback": "TR", "vwap_reversion": "VW", "bb_squeeze": "BB", "ny_orb": "ORB", "crypto_ed": "ED"}
+          "bb_squeeze": "#a371f7", "ny_orb": "#39c5cf", "mrc": "#ff9f43", "crypto_ed": "#ff7bd5", "echt": "#ffffff"}
+SHORT = {"trend_pullback": "TR", "vwap_reversion": "VW", "bb_squeeze": "BB", "ny_orb": "ORB", "mrc": "MRC", "crypto_ed": "ED"}
 
 
 def _line(candles, values):
@@ -55,6 +55,15 @@ def build(candles, settings, data_dir):
         {"name": "BB boven", "color": "rgba(163,113,247,.8)", "data": _line(candles, sq["up"])},
         {"name": "BB midden", "color": "rgba(163,113,247,.4)", "data": _line(candles, sq["mid"]), "dashed": True},
         {"name": "BB onder", "color": "rgba(163,113,247,.8)", "data": _line(candles, sq["lo"])},
+    ]
+    # Mean Reversion Channel
+    mr = mrc_prepare(candles, strategies.make_params("mrc", settings["params"]["mrc"]))
+    overlays["mrc"] = [
+        {"name": "MRC gemiddelde", "color": "#ff9f43", "data": _line(candles, mr["mean"])},
+        {"name": "MRC binnen boven", "color": "rgba(255,159,67,.45)", "data": _line(candles, mr["up1"]), "dashed": True},
+        {"name": "MRC binnen onder", "color": "rgba(255,159,67,.45)", "data": _line(candles, mr["lo1"]), "dashed": True},
+        {"name": "MRC buiten boven", "color": "rgba(248,81,73,.8)", "data": _line(candles, mr["up2"])},
+        {"name": "MRC buiten onder", "color": "rgba(63,185,80,.8)", "data": _line(candles, mr["lo2"])},
     ]
     # NY opening range (met onderbrekingen tussen dagen)
     op = strategies.make_params("ny_orb", settings["params"]["ny_orb"])

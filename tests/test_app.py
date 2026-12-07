@@ -99,7 +99,7 @@ def run_steps(a=260, b=400):
 def test_modes_and_reset_pnl():
     cl, csrf = login()
     j = cl.get("/api/status").get_json()
-    assert {s["id"] for s in j["strategies"]} >= {"trend_pullback", "vwap_reversion", "bb_squeeze", "ny_orb"}
+    assert {s["id"] for s in j["strategies"]} >= {"trend_pullback", "vwap_reversion", "bb_squeeze", "mrc", "ny_orb"}
     r = cl.post("/api/settings", json={"modes": {"bb_squeeze": "handelen", "ny_orb": "uit", "x": "handelen"},
                                        "params": {"bb_squeeze": {"tp_r": 3}}}, headers={"X-CSRF": csrf}).get_json()
     assert r["modes"]["bb_squeeze"] == "handelen" and r["modes"]["ny_orb"] == "uit" and "x" not in r["modes"]
@@ -197,7 +197,7 @@ def test_chart_payload():
     deribit.Deribit.candles = lambda self, *a, **k: C
     server.engine.tick()
     d = cl.get("/api/chart").get_json()
-    assert len(d["candles"]) == len(C) and set(d["overlays"]) == {"trend_pullback", "vwap_reversion", "bb_squeeze", "ny_orb"}
+    assert len(d["candles"]) == len(C) and set(d["overlays"]) == {"trend_pullback", "vwap_reversion", "bb_squeeze", "mrc", "ny_orb"}
     assert all(m["time"] <= d["candles"][-1]["time"] for m in d["markers"])
     assert cl.get("/static/vendor/lightweight-charts.standalone.production.js").status_code == 200
 
@@ -267,3 +267,15 @@ def test_tweet_parser():
     p = tweets.parse({"text": "Bitcoin bearish, short vanaf 69,5k stop 70.3k target 66000"})
     assert (p["side"], p["entry"], p["sl"], p["tp"]) == ("sell", 69500, 70300, 66000)
     assert tweets.parse({"text": "$ETH long op 2450"})["zekerheid"] == 0
+
+
+def test_mrc_signals_sane():
+    import strategies
+    p = strategies.make_params("mrc", {})
+    ind = strategies.mrc_prepare(C, p)
+    for i in range(len(C)):
+        s = strategies.mrc_signal(C, ind, i, p)
+        if s:
+            c = C[i]["c"]
+            assert (s["sl"] < c < s["tp"]) if s["side"] == "buy" else (s["tp"] < c < s["sl"])
+    assert ind["lo2"][-1] < ind["lo1"][-1] < ind["mean"][-1] < ind["up1"][-1] < ind["up2"][-1]

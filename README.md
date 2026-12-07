@@ -42,6 +42,7 @@ Tests lokaal: `pip install -r requirements.txt pytest && pytest -q tests`
 | Trend-pullback | Met de trend (EMA 21/50/200) instappen na een terugval, RSI-herstel als trigger |
 | VWAP-reversion | Terug naar de dag-VWAP na een overdreven uitschieter, alleen in een zijwaartse markt |
 | Bollinger-squeeze breakout | Uitbraak met volume na een periode van lage volatiliteit |
+| Mean Reversion Channel | Terug naar het gemiddelde nadat de koers buiten het buitenkanaal (SuperSmoother ± π × gem. range) ging en weer binnen sluit |
 | NY opening-range breakout | Uitbraak uit de range van de eerste 30 min na 9:30 New York |
 
 Per strategie kies je een modus:
