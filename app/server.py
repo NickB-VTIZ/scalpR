@@ -13,6 +13,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 import backtest
 import strategies
 import tweets
+import engine as engine_mod
 from engine import LOG_BUFFER, MODE, TICK_SECONDS, Engine, read_signals, read_trades, setup_logging, strategy_stats
 
 setup_logging()
@@ -105,7 +106,7 @@ def status():
                    strategies=strategies.describe(), timeframes=list(backtest.RESOLUTIONS),
                    stats=strategy_stats(engine.state.get("baseline_usd")),
                    server_time=int(time.time() * 1000),
-                   limits={"risk_pct": float(os.getenv("HARD_MAX_RISK_PCT", "2")),
+                   limits={"risk_pct": engine_mod.HARD_MAX_RISK,
                            "max_leverage": float(os.getenv("HARD_MAX_LEVERAGE", "5")),
                            "max_position_usd": float(os.getenv("HARD_MAX_POSITION_USD", "10000"))})
 

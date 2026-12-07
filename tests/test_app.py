@@ -46,7 +46,7 @@ def test_api_auth_csrf_and_limits():
     csrf = cl.get("/api/status").get_json()["csrf"]
     assert cl.post("/api/start").status_code == 403
     r = cl.post("/api/settings", json={"risk": {"risk_pct": 50}}, headers={"X-CSRF": csrf}).get_json()
-    assert r["risk"]["risk_pct"] <= 2
+    assert r["risk"]["risk_pct"] <= 10
     assert cl.post("/api/panic", headers={"X-CSRF": csrf}).get_json()["ok"]
 
 
@@ -431,3 +431,16 @@ def test_old_virtual_rescaled_to_equity():
     e._update_virtuals(C, False)
     assert e.virtual["mrc"]["eq"] == 40_000.0 and abs(e.virtual["mrc"]["size"] - e.position_usd(40_000.0, 0.01)[0]) < 1
     e.virtual = {}
+
+
+def test_default_risk_4_and_migration():
+    import json
+    import engine
+    assert engine.DEFAULT_RISK["risk_pct"] == 4 and engine.HARD_MAX_RISK >= 4
+    json.dump({"risk": {"risk_pct": 0.5}}, open(engine.SETTINGS_FILE, "w"))   # oude instelling
+    server.engine.load_settings()
+    assert server.engine.settings["risk"]["risk_pct"] == 4
+    server.engine.save_settings({"risk": {"risk_pct": 3}})
+    server.engine.load_settings()
+    assert server.engine.settings["risk"]["risk_pct"] == 3            # daarna blijft je eigen keuze staan
+    server.engine.save_settings({"risk": {"risk_pct": 0.5}})

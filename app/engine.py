@@ -37,7 +37,9 @@ VIRTUAL_FILE = os.path.join(DATA, "virtual.csv")
 SIGNALS_FILE = os.path.join(DATA, "signals.csv")
 
 MODE = os.getenv("MODE", "dry").lower()
-HARD_MAX_RISK = float(os.getenv("HARD_MAX_RISK_PCT", "2"))
+DEFAULT_RISK_PCT = 4.0
+# Plafond uit .env; nooit lager dan het standaardrisico (oude .env-templates hadden 2%).
+HARD_MAX_RISK = max(float(os.getenv("HARD_MAX_RISK_PCT", "10")), DEFAULT_RISK_PCT)
 HARD_MAX_LEV = float(os.getenv("HARD_MAX_LEVERAGE", "5"))
 HARD_MAX_POS = float(os.getenv("HARD_MAX_POSITION_USD", "10000"))
 DERIBIT_MAX_LEV = 50.0          # BTC-PERPETUAL: maximale hefboom op Deribit
@@ -48,7 +50,7 @@ OFFER_MINUTES = float(os.getenv("OFFER_MINUTES", "5"))  # zo lang kan je een sig
 VIRTUAL_EQUITY = 10_000.0   # enkel nog als terugval zolang de echte equity onbekend is
 FEE = 0.0005  # aangenomen taker-fee voor papier/virtueel, per kant
 
-DEFAULT_RISK = {"risk_pct": 0.5, "max_leverage": 3.0, "daily_loss_pct": 2.0,
+DEFAULT_RISK = {"risk_pct": DEFAULT_RISK_PCT, "max_leverage": 3.0, "daily_loss_pct": 2.0,
                 "max_trades_day": 8, "max_position_usd": 2000.0}
 MODES = ("uit", "signaal", "handelen")
 
@@ -257,6 +259,8 @@ class Engine:
             try:
                 saved = json.load(open(SETTINGS_FILE))
                 s["risk"].update(saved.get("risk", {}))
+                if not saved.get("risk_v2"):          # eenmalig: nieuw standaardrisico 4%
+                    s["risk"]["risk_pct"] = DEFAULT_RISK_PCT
                 if "strategy" in saved:  # formaat v1.0.x
                     s["params"]["trend_pullback"].update(saved["strategy"])
                 for k, v in saved.get("params", {}).items():
@@ -285,6 +289,7 @@ class Engine:
                       for k in strategies.STRATEGIES}
         s["tf"] = {k: (str(s.get("tf", {}).get(k)) if str(s.get("tf", {}).get(k)) in TF_MIN else "5")
                    for k in strategies.STRATEGIES}
+        s["risk_v2"] = True
         return s
 
     def save_settings(self, new):

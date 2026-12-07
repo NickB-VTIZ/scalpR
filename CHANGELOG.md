@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.9.4
+- Standaard risico per trade 4% (bestaande instellingen worden eenmalig op 4% gezet).
+- Risicoplafond standaard 10% en nooit lager dan 4%, zodat .env niet aangepast hoeft te worden.
+
 ## 1.9.3
 - Virtuele posities die nog op de oude $10.000 openstonden, worden herschaald naar je echte equity.
 
