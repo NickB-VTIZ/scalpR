@@ -109,3 +109,60 @@ def test_old_settings_format_migrates():
     server.engine.load_settings()
     assert server.engine.settings["params"]["trend_pullback"]["tp_atr"] == 3.3
     assert server.engine.settings["active"] == "trend_pullback"
+
+
+def test_stats_per_strategy_paper():
+    import engine
+    server.engine.reset_pnl()
+    server.engine.save_settings({"active": "trend_pullback"})
+    for n in range(260, 400):
+        deribit.Deribit.candles = lambda self, *a, n=n, **k: C[:n]
+        server.engine.step()
+    if server.engine.paper:
+        server.engine.flatten("test")
+    stats = engine.strategy_stats(server.engine.state["baseline_usd"])
+    assert stats and stats[0]["id"] == "trend_pullback" and stats[0]["trades"] >= 1
+    assert abs(sum(s["pnl_usd"] for s in stats) - (server.engine.paper_eq - 10_000)) < 0.05
+
+
+def test_live_exit_detection_and_btc_pnl(monkeypatch):
+    """Testnet-flow met nep-API: entry, positie verdwijnt (SL/TP op Deribit), exit + PnL in journaal."""
+    import engine
+
+    class FakeApi:
+        def __init__(self):
+            self.size, self.eq_btc = 0, 1.0
+        def candles(self, *a, **k): return C
+        def equity_btc(self): return self.eq_btc
+        def position(self, inst): return self.size, (C[-1]["c"] if self.size else 0)
+        def open_orders(self, inst): return []
+        def cancel_all(self, inst): pass
+        def market(self, side, inst, amount, **k): self.size = amount if side == "buy" else -amount
+        def stop_market(self, *a, **k): pass
+        def limit(self, *a, **k): pass
+
+    monkeypatch.setattr(engine, "MODE", "testnet")
+    e = server.engine
+    api = FakeApi()
+    monkeypatch.setattr(e, "api", api)
+    monkeypatch.setattr(e, "market", api)
+    e.state = {}
+    e.day_start_u = None
+    e.refresh_market(); e.refresh_account()
+    # forceer een signaal
+    monkeypatch.setitem(e.strat, "signal", lambda c, i, n, p: {"side": "buy", "sl": c[-1]["c"] * 0.99, "tp": c[-1]["c"] * 1.02})
+    e.st["trades_today"] = 0; e.st["halted_today"] = False
+    e.step()
+    assert e.state["open_trade"] and api.size > 0
+    # Deribit sluit de positie via TP: +0.002 BTC
+    api.size, api.eq_btc = 0, 1.002
+    e.refresh_account()
+    assert e.state["open_trade"] is None
+    last = engine.read_trades(1)[0]
+    assert last["actie"] == "exit" and last["reden"] == "TP"
+    assert abs(float(last["pnl_usd"]) - 0.002 * C[-1]["c"]) < 1
+    # BTC-koers stijgt zonder positie -> geen 'winst'
+    before = e.st["pnl_total_usd"]
+    e.st["price"] *= 1.10
+    e.refresh_account()
+    assert abs(e.st["pnl_total_usd"] - before * 1.10) < 1   # zelfde BTC-winst, enkel tegen nieuwe koers

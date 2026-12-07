@@ -56,13 +56,52 @@ def round_tick(x, tick=0.5):
     return round(round(x / tick) * tick, 1)
 
 
+FIELDS = ["tijd", "mode", "strategie", "actie", "side", "amount_usd", "prijs", "sl", "tp",
+          "reden", "pnl_usd", "pnl_pct"]
+
+
 def journal(row):
+    if os.path.exists(TRADES_FILE):
+        with open(TRADES_FILE) as f:
+            header = f.readline().strip().split(",")
+        if header != FIELDS:  # oud formaat -> apart bewaren
+            stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+            os.rename(TRADES_FILE, os.path.join(DATA, f"trades-oud-{stamp}.csv"))
     new = not os.path.exists(TRADES_FILE)
     with open(TRADES_FILE, "a", newline="") as f:
-        w = csv.DictWriter(f, fieldnames=list(row))
+        w = csv.DictWriter(f, fieldnames=FIELDS, extrasaction="ignore")
         if new:
             w.writeheader()
-        w.writerow(row)
+        w.writerow({k: row.get(k, "") for k in FIELDS})
+
+
+def strategy_stats(baseline_usd):
+    """Gerealiseerd resultaat per strategie uit het huidige journaal (= sinds laatste reset)."""
+    if not os.path.exists(TRADES_FILE):
+        return []
+    by_label = {v["label"]: k for k, v in strategies.STRATEGIES.items()}
+    stats, last = {}, None
+    with open(TRADES_FILE) as f:
+        for r in csv.DictReader(f):
+            sid = r.get("strategie") or by_label.get(r.get("reden", ""))
+            if r.get("actie") == "entry":
+                last = sid or last
+                continue
+            sid = sid or last
+            if r.get("actie") != "exit" or not sid or r.get("pnl_usd") in ("", None):
+                continue
+            pnl = float(r["pnl_usd"])
+            d = stats.setdefault(sid, {"trades": 0, "wins": 0, "pnl_usd": 0.0})
+            d["trades"] += 1
+            d["wins"] += pnl > 0
+            d["pnl_usd"] += pnl
+    out = []
+    for sid, d in stats.items():
+        out.append({"id": sid, "label": strategies.STRATEGIES.get(sid, {}).get("label", sid),
+                    "trades": d["trades"], "winrate": round(d["wins"] / d["trades"] * 100, 1),
+                    "pnl_usd": round(d["pnl_usd"], 2),
+                    "pnl_pct": round(d["pnl_usd"] / baseline_usd * 100, 2) if baseline_usd else None})
+    return sorted(out, key=lambda x: -x["pnl_usd"])
 
 
 def read_trades(limit=200):
@@ -93,11 +132,14 @@ class Engine:
             "halted_today": False, "last_signal": None, "last_check": None,
             "rsi": None, "atr": None, "trend": None, "error": None,
             "pnl_total_usd": 0.0, "pnl_since": None,
+            "started_at": None, "next_check": None, "last_result": None, "strategy": None,
+            "open_trade": None,
         }
         self.state = self._load_state()
         self.day = None
-        self.entry_time = None
-        self.paper = None  # dry-mode positie
+        self.day_start_u = None
+        self.exit_reason = None
+        self.paper = self.state.get("paper")  # dry-mode positie (blijft bewaard na herstart)
         self.paper_eq = float(self.state.get("paper_eq", 10_000.0))
         self.st["pnl_since"] = self.state.get("baseline_time")
         self.candles, self.ind = [], None
@@ -119,12 +161,14 @@ class Engine:
                 if self.paper:
                     self._close_paper(self.st["price"], "PnL-reset")
                 self.paper_eq = 10_000.0
-            eq = self.st["equity_usd"] if self.trading() else self.paper_eq
-            if eq is None:
+            u = self.state.get("last_u") if self.trading() else self.paper_eq
+            if u is None or self.st["price"] is None:
                 raise RuntimeError("Nog geen equity bekend – probeer over enkele seconden opnieuw")
+            eq = u * self._conv()
             now = datetime.now(timezone.utc).isoformat()
-            self.state.update(baseline_eq=eq, baseline_time=now, paper_eq=self.paper_eq)
+            self.state.update(baseline_u=u, baseline_usd=eq, baseline_time=now, paper_eq=self.paper_eq)
             self._save_state()
+            self.day_start_u = u
             self.st.update(day_start_eq=eq, pnl_today_usd=0.0, pnl_total_usd=0.0, pnl_since=now,
                            trades_today=0, halted_today=False, equity_usd=round(eq, 2))
             if archive and os.path.exists(TRADES_FILE):
@@ -194,13 +238,14 @@ class Engine:
                 return
             self.stop_evt.clear()
             self.thread = threading.Thread(target=self._loop, daemon=True)
+            self.st.update(running=True, started_at=datetime.now(timezone.utc).isoformat(),
+                           last_result="gestart – eerste controle loopt…", next_check=None)
             self.thread.start()
-            self.st["running"] = True
-            log.info(f"Engine gestart (MODE={MODE})")
+            log.info(f"Engine gestart (MODE={MODE}, strategie {self.strat['label']})")
 
     def stop(self):
         self.stop_evt.set()
-        self.st["running"] = False
+        self.st.update(running=False, next_check=None, started_at=None)
         log.info("Engine gepauzeerd (open posities blijven staan met hun SL/TP)")
 
     def panic(self):
@@ -230,29 +275,58 @@ class Engine:
                                 "neer" if c < et and ef < es < et else "geen")
         return closed, ind
 
+    def _conv(self):
+        """Equity-eenheid -> USD. Testnet/live: account staat in BTC (invers contract),
+        dus PnL wordt in BTC gemeten en tegen de huidige prijs omgerekend. Zo telt een
+        stijgende BTC-koers niet als 'winst' van de bot."""
+        return self.st["price"] if self.trading() else 1.0
+
     def refresh_account(self):
         price = self.st["price"]
         if self.trading():
-            eq = self.api.equity_btc() * price
+            u = self.api.equity_btc()
             size, avg = self.api.position(INSTRUMENT)
         else:
-            eq = self.paper_eq + self._paper_unrealized(price)
+            u = self.paper_eq + self._paper_unrealized(price)
             size, avg = (self.paper["size"], self.paper["entry"]) if self.paper else (0, 0)
+        conv = self._conv()
+        eq = u * conv
         today = datetime.now(timezone.utc).date()
         with self.lock:
-            if today != self.day:
-                self.day = today
+            if today != self.day or self.day_start_u is None:
+                self.day, self.day_start_u = today, u
                 self.st.update(day_start_eq=eq, trades_today=0, halted_today=False)
-            if "baseline_eq" not in self.state:
-                self.state.update(baseline_eq=eq, baseline_time=datetime.now(timezone.utc).isoformat())
-                self._save_state()
+            if "baseline_u" not in self.state:
+                if not self.trading() and "baseline_eq" in self.state:   # migratie v1.1
+                    self.state["baseline_u"] = self.state["baseline_eq"]
+                else:
+                    self.state.update(baseline_u=u, baseline_time=datetime.now(timezone.utc).isoformat())
+                self.state["baseline_usd"] = self.state["baseline_u"] * conv
                 self.st["pnl_since"] = self.state["baseline_time"]
+            self.state["last_u"] = u
+            ot = self.state.get("open_trade")
+            if self.trading() and ot and not size:
+                self._record_live_exit(ot, u, price)
+            self._save_state()
             self.st.update(equity_usd=round(eq, 2), position_usd=size, avg_price=avg,
-                           pnl_today_usd=round(eq - self.st["day_start_eq"], 2),
-                           pnl_total_usd=round(eq - self.state["baseline_eq"], 2))
+                           pnl_today_usd=round((u - self.day_start_u) * conv, 2),
+                           pnl_total_usd=round((u - self.state["baseline_u"]) * conv, 2),
+                           open_trade=self.state.get("open_trade"))
             if not size:
                 self.st.update(sl=None, tp=None)
         return eq, size
+
+    def _record_live_exit(self, ot, u, price):
+        pnl = (u - ot["u_before"]) * price
+        reason = self.exit_reason or ("TP" if pnl > 0 else "SL")
+        self.exit_reason = None
+        pct = pnl / (ot["u_before"] * price) * 100
+        log.info(f"Positie gesloten ({reason}) – {ot['label']}: PnL ${pnl:.2f} ({pct:+.2f}%)")
+        journal({"tijd": datetime.now(timezone.utc).isoformat(), "mode": MODE, "strategie": ot["strategy"],
+                 "actie": "exit", "side": ot["side"], "amount_usd": ot["amount"], "prijs": round(price, 1),
+                 "reden": reason, "pnl_usd": round(pnl, 2), "pnl_pct": round(pct, 3)})
+        self.st["last_result"] = f"positie gesloten ({reason}): {'+' if pnl >= 0 else ''}${pnl:.2f}"
+        self.state["open_trade"] = None
 
     def _paper_unrealized(self, price):
         if not self.paper:
@@ -266,22 +340,28 @@ class Engine:
             size, _ = self.api.position(INSTRUMENT)
             self.api.cancel_all(INSTRUMENT)
             if size:
+                self.exit_reason = reason
                 self.api.market("sell" if size > 0 else "buy", INSTRUMENT, abs(size), reduce_only=True)
                 log.warning(f"Positie gesloten ({reason}): {size} USD")
+                self.refresh_account()  # exit meteen in het journaal
         elif self.paper:
             self._close_paper(self.st["price"], reason)
-        self.entry_time = None
 
     def _close_paper(self, price, reason):
         pnl = self._paper_unrealized(price) - abs(self.paper["size"]) * 0.0005 * 2
+        ot = self.state.get("open_trade") or {}
+        before = ot.get("u_before", self.paper_eq)
         self.paper_eq += pnl
-        self.state["paper_eq"] = self.paper_eq
-        self._save_state()
         log.info(f"[PAPIER] positie gesloten ({reason}) @ {price:.1f}, PnL ${pnl:.2f}")
-        journal({"tijd": datetime.now(timezone.utc).isoformat(), "mode": MODE, "actie": "exit",
-                 "side": "", "amount_usd": abs(self.paper["size"]), "prijs": round(price, 1),
-                 "sl": "", "tp": "", "reden": reason, "pnl_usd": round(pnl, 2)})
+        journal({"tijd": datetime.now(timezone.utc).isoformat(), "mode": MODE,
+                 "strategie": ot.get("strategy", ""), "actie": "exit",
+                 "side": "buy" if self.paper["size"] > 0 else "sell", "amount_usd": abs(self.paper["size"]),
+                 "prijs": round(price, 1), "reden": reason, "pnl_usd": round(pnl, 2),
+                 "pnl_pct": round(pnl / before * 100, 3)})
+        self.st["last_result"] = f"[papier] positie gesloten ({reason}): {'+' if pnl >= 0 else ''}${pnl:.2f}"
         self.paper = None
+        self.state.update(paper_eq=self.paper_eq, paper=None, open_trade=None)
+        self._save_state()
 
     def _check_paper_exits(self, candle):
         if not self.paper:
@@ -293,31 +373,37 @@ class Engine:
             self._close_paper(self.paper["tp"], "TP")
 
     # ---------- één cyclus per gesloten candle ----------
-    def step(self):
+    def step(self, first=False):
         closed, chart_ind = self.refresh_market()
         p, r, strat = self.p, self.settings["risk"], self.strat
         price = closed[-1]["c"]
         if not self.trading():
             self._check_paper_exits(closed[-1])
         eq, size = self.refresh_account()
-        self.st["last_check"] = datetime.now(timezone.utc).isoformat()
+        self.st.update(last_check=datetime.now(timezone.utc).isoformat(), strategy=strat["label"])
 
-        if not self.st["halted_today"] and eq < self.st["day_start_eq"] * (1 - r["daily_loss_pct"] / 100):
+        if not self.st["halted_today"] and self.st["pnl_today_usd"] < -self.st["day_start_eq"] * r["daily_loss_pct"] / 100:
             self.st["halted_today"] = True
             self.flatten("dagelijkse verliesgrens")
             log.warning("Dagelijkse verliesgrens bereikt – geen nieuwe trades vandaag.")
             return
 
         if size:
-            if self.entry_time and time.time() - self.entry_time > p.max_bars * 300:
+            ot = self.state.get("open_trade") or {}
+            self.st["last_result"] = f"positie open ({ot.get('label', '?')}) – wacht op SL/TP"
+            entry_t = ot.get("entry_time")
+            if entry_t and time.time() - entry_t > p.max_bars * 300:
                 self.flatten("tijdstop")
             return
 
         if self.trading() and self.api.open_orders(INSTRUMENT):
             self.api.cancel_all(INSTRUMENT)
-        self.entry_time = None
 
-        if self.st["halted_today"] or self.st["trades_today"] >= r["max_trades_day"]:
+        if self.st["halted_today"]:
+            self.st["last_result"] = "dagelijkse verliesgrens bereikt – geen trades tot 00:00 UTC"
+            return
+        if self.st["trades_today"] >= r["max_trades_day"]:
+            self.st["last_result"] = "max. aantal trades voor vandaag bereikt"
             return
 
         ind = strat["prepare"](closed, p)
@@ -325,6 +411,13 @@ class Engine:
         log.info(f"[{strat['label']}] prijs {price:.1f} | RSI {chart_ind['rsi'][-1]:.1f} | "
                  f"ATR {chart_ind['atr'][-1]:.1f} | trend {self.st['trend']} | signaal {s['side'] if s else '-'}")
         if not s:
+            self.st["last_result"] = "geen signaal"
+            return
+        # bij (her)start: niet instappen op een candle die al een tijd geleden sloot
+        age = time.time() - (closed[-1]["t"] / 1000 + 300)
+        if first and age > 90:
+            self.st["last_result"] = f"signaal ({s['side']}) op vorige candle genegeerd – te oud, wacht op volgende"
+            log.info(self.st["last_result"])
             return
 
         long = s["side"] == "buy"
@@ -357,26 +450,37 @@ class Engine:
         else:
             self.paper = {"size": amount if side == "buy" else -amount, "entry": price,
                           "sl": sl, "tp": tp}
-        self.entry_time = time.time()
         with self.lock:
+            self.state["open_trade"] = {
+                "strategy": self.settings["active"], "label": strat["label"], "side": side,
+                "amount": amount, "entry_time": time.time(), "entry": round(avg, 1),
+                "u_before": self.state.get("last_u") if self.trading() else self.paper_eq,
+            }
+            if not self.trading():
+                self.state["paper"] = self.paper
+            self._save_state()
+            self.st["last_result"] = f"ENTRY {side} {amount} USD @ {avg:.1f}"
             self.st["trades_today"] += 1
             self.st.update(sl=round_tick(sl), tp=round_tick(tp),
                            last_signal={"side": side, "strategie": self.settings["active"], "tijd": datetime.now(timezone.utc).isoformat(),
                                         "prijs": avg})
         log.info(f"{'[PAPIER] ' if not self.trading() else ''}ENTRY {side} {amount} USD @ {avg:.1f} "
                  f"SL {sl:.1f} TP {tp:.1f}")
-        journal({"tijd": datetime.now(timezone.utc).isoformat(), "mode": MODE, "actie": "entry",
-                 "side": side, "amount_usd": amount, "prijs": round(avg, 1), "sl": round_tick(sl),
-                 "tp": round_tick(tp), "reden": strat["label"], "pnl_usd": ""})
+        journal({"tijd": datetime.now(timezone.utc).isoformat(), "mode": MODE,
+                 "strategie": self.settings["active"], "actie": "entry", "side": side, "amount_usd": amount,
+                 "prijs": round(avg, 1), "sl": round_tick(sl), "tp": round_tick(tp), "reden": strat["label"]})
 
     def _loop(self):
-        errors = 0
+        errors, first = 0, True
         while not self.stop_evt.is_set():
-            wait = 300 - time.time() % 300 + 5
-            if self.stop_evt.wait(wait):
-                break
+            if not first:
+                wait = 300 - time.time() % 300 + 5
+                self.st["next_check"] = int((time.time() + wait) * 1000)
+                if self.stop_evt.wait(wait):
+                    break
             try:
-                self.step()
+                f, first = first, False   # ook bij een fout: daarna gewoon per candle
+                self.step(first=f)
                 errors, self.st["error"] = 0, None
             except DeribitError as e:
                 errors += 1

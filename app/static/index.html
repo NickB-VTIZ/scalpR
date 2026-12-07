@@ -13,6 +13,15 @@ header h1{font-size:17px;margin:0}
 .badge{padding:3px 9px;border-radius:99px;font-size:12px;font-weight:600}
 .dry{background:#30363d}.testnet{background:#1f6feb}.live{background:var(--dn)}
 .run{background:#238636}.pause{background:#6e7681}
+.dot{display:inline-block;width:8px;height:8px;border-radius:50%;background:#fff;margin-right:6px;vertical-align:1px}
+.run .dot{animation:pulse 1.2s infinite}@keyframes pulse{50%{opacity:.25}}
+.runbar{display:flex;gap:18px;flex-wrap:wrap;align-items:center;padding:10px 20px;border-bottom:1px solid var(--line);font-size:13px;color:var(--mut)}
+.runbar b{color:var(--txt);font-weight:600}.runbar.on{background:rgba(35,134,54,.12)}
+.runbar .cd{font-variant-numeric:tabular-nums;color:var(--txt)}
+button:disabled{opacity:.4;cursor:not-allowed}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#238636;color:#fff;padding:10px 18px;border-radius:8px;font-weight:600;opacity:0;transition:opacity .3s;pointer-events:none;z-index:9}
+.toast.show{opacity:1}
+tr.act td:first-child{font-weight:700}
 .sp{flex:1}
 button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:#21262d;color:var(--txt);cursor:pointer}
 button:hover{border-color:var(--mut)}
@@ -58,6 +67,8 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
   <button class="panic" id="bPanic">■ NOODSTOP</button>
   <form method="post" action="/logout" style="margin:0"><button>Uitloggen</button></form>
 </header>
+<div class="runbar" id="runbar">–</div>
+<div class="toast" id="toast"></div>
 <main>
   <div class="err" id="err"></div>
   <section class="kpis">
@@ -87,6 +98,11 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
   </section>
 
   <section class="card full">
+    <h2>Resultaat per strategie <span style="text-transform:none;letter-spacing:0">(gerealiseerd, sinds laatste PnL-reset)</span></h2>
+    <div class="tw"><table class="bttab" id="stats"></table></div>
+  </section>
+
+  <section class="card full">
     <h2>Backtest (Deribit-data, huidige instellingen en risico)</h2>
     <div class="row">Dagen <input id="btDays" type="number" value="60" min="7" max="365">
       Taker % <input id="btTaker" type="number" value="0.05" step="0.005">
@@ -99,7 +115,7 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
 
   <section class="card half">
     <h2>Trades</h2>
-    <div class="tw"><table><thead><tr><th>Tijd</th><th>Actie</th><th>Kant</th><th>USD</th><th>Prijs</th><th>SL</th><th>TP</th><th>Reden</th><th>PnL</th></tr></thead><tbody id="trades"></tbody></table></div>
+    <div class="tw"><table><thead><tr><th>Tijd</th><th>Actie</th><th>Kant</th><th>USD</th><th>Prijs</th><th>SL</th><th>TP</th><th>Strategie / reden</th><th>PnL</th></tr></thead><tbody id="trades"></tbody></table></div>
   </section>
   <section class="card half">
     <h2>Log</h2>
@@ -115,7 +131,19 @@ const LABELS = {
   max_leverage: ['Max hefboom', ''], daily_loss_pct: ['Dagelijkse verliesgrens (%)', 'Daarna geen trades meer tot middernacht UTC'],
   max_trades_day: ['Max trades per dag', ''], max_position_usd: ['Max positie (USD)', ''],
 };
-let STRATS = [], SEL = null;
+let STRATS = [], SEL = null, ST = null, CLOCK = 0;
+function toast(t, bad) { const e = $('toast'); e.textContent = t; e.style.background = bad ? 'var(--dn)' : '#238636'; e.classList.add('show'); clearTimeout(e._t); e._t = setTimeout(() => e.classList.remove('show'), 3500); }
+const hm = iso => iso ? new Date(iso).toLocaleTimeString('nl-BE') : '–';
+function renderRunbar() {
+  if (!ST) return;
+  const el = $('runbar');
+  if (!ST.running) { el.className = 'runbar'; el.innerHTML = '⏸ <b>Gepauzeerd</b> – de bot handelt niet. Klik ▶ Start om te beginnen.' + (ST.position_usd ? ' <span class="dn">Let op: er staat nog een positie open (SL/TP blijven actief).</span>' : ''); return; }
+  let cd = '…';
+  if (ST.next_check) { const left = Math.max(0, Math.round((ST.next_check - (Date.now() + CLOCK)) / 1000)); cd = left ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'nu…'; }
+  el.className = 'runbar on';
+  el.innerHTML = `<span><b class="up">● Bot draait</b> sinds ${hm(ST.started_at)}</span><span>Strategie: <b>${ST.strategy || (STRATS.find(x => x.id === SETTINGS.active) || {}).label}</b></span><span>Laatste controle: <b>${hm(ST.last_check)}</b> – ${ST.last_result || '…'}</span><span>Volgende controle (bij candle-close) over <span class="cd">${cd}</span></span>`;
+}
+setInterval(renderRunbar, 1000);
 
 async function api(path, opts = {}) {
   const r = await fetch(path, {...opts, headers: {'Content-Type': 'application/json', 'X-CSRF': CSRF, ...(opts.headers || {})}});
@@ -147,7 +175,9 @@ function buildForm(el, obj, group) {
 async function loadStatus() {
   const j = await api('/api/status');
   CSRF = j.csrf; LIMITS = j.limits;
-  const s = j.status;
+  const s = j.status; ST = s; CLOCK = j.server_time - Date.now();
+  $('bStart').disabled = s.running; $('bStop').disabled = !s.running;
+  renderStats(j.stats); renderRunbar();
   if (!SETTINGS) {
     SETTINGS = j.settings; STRATS = j.strategies; SEL = SETTINGS.active;
     $('stratSel').innerHTML = STRATS.map(x => `<option value="${x.id}">${x.label}</option>`).join('');
@@ -155,7 +185,7 @@ async function loadStatus() {
   }
   $('mode').textContent = s.mode.toUpperCase() + (s.mode === 'dry' ? ' · papier' : s.mode === 'live' ? ' · ECHT GELD' : ' · nepgeld');
   $('mode').className = 'badge ' + s.mode;
-  $('run').textContent = s.running ? (s.halted_today ? 'GESTOPT VANDAAG' : 'ACTIEF') : 'GEPAUZEERD';
+  $('run').innerHTML = s.running ? '<span class="dot"></span>' + (s.halted_today ? 'GESTOPT VANDAAG' : 'ACTIEF') : 'GEPAUZEERD';
   $('run').className = 'badge ' + (s.running && !s.halted_today ? 'run' : 'pause');
   $('kPrice').textContent = usd(s.price, 1);
   $('kEq').textContent = usd(s.equity_usd, 2);
@@ -173,7 +203,7 @@ async function loadStatus() {
 
 async function loadTrades() {
   const t = await api('/api/trades');
-  $('trades').innerHTML = t.map(r => `<tr><td>${new Date(r.tijd).toLocaleString('nl-BE')}</td><td>${r.actie}</td><td class="${r.side === 'buy' ? 'up' : r.side === 'sell' ? 'dn' : ''}">${r.side}</td><td>${r.amount_usd}</td><td>${r.prijs}</td><td>${r.sl}</td><td>${r.tp}</td><td>${r.reden}</td><td class="${+r.pnl_usd > 0 ? 'up' : +r.pnl_usd < 0 ? 'dn' : ''}">${r.pnl_usd}</td></tr>`).join('') || '<tr><td colspan="9" style="color:var(--mut)">Nog geen trades</td></tr>';
+  $('trades').innerHTML = t.map(r => `<tr><td>${new Date(r.tijd).toLocaleString('nl-BE')}</td><td>${r.actie}</td><td class="${r.side === 'buy' ? 'up' : r.side === 'sell' ? 'dn' : ''}">${r.side}</td><td>${r.amount_usd}</td><td>${r.prijs}</td><td>${r.sl}</td><td>${r.tp}</td><td>${r.reden}</td><td class="${+r.pnl_usd > 0 ? 'up' : +r.pnl_usd < 0 ? 'dn' : ''}">${r.pnl_usd === '' || r.pnl_usd == null ? '' : (+r.pnl_usd > 0 ? '+' : '') + r.pnl_usd + (r.pnl_pct ? ` (${+r.pnl_pct > 0 ? '+' : ''}${(+r.pnl_pct).toFixed(2)}%)` : '')}</td></tr>`).join('') || '<tr><td colspan="9" style="color:var(--mut)">Nog geen trades</td></tr>';
 }
 
 async function loadLogs() {
@@ -213,6 +243,14 @@ async function drawChart() {
   const last = C[n - 1].c; g.fillStyle = '#f7931a'; g.fillRect(W - padR + 2, y(last) - 8, padR - 4, 16); g.fillStyle = '#111'; g.fillText(last.toFixed(1), W - padR + 6, y(last) + 4);
 }
 
+function renderStats(list) {
+  const pct = v => v == null ? '–' : `<span class="${v >= 0 ? 'up' : 'dn'}">${v > 0 ? '+' : ''}${v}%</span>`;
+  const rows = STRATS.map(st => list.find(x => x.id === st.id) || {id: st.id, label: st.label, trades: 0});
+  rows.sort((a, b) => (b.pnl_usd || 0) - (a.pnl_usd || 0));
+  $('stats').innerHTML = '<thead><tr><th>Strategie</th><th>Trades</th><th>Winrate</th><th>PnL</th><th>PnL %</th></tr></thead><tbody>' +
+    rows.map(x => `<tr class="${SETTINGS && x.id === SETTINGS.active ? 'act' : ''}"><td>${x.label}${SETTINGS && x.id === SETTINGS.active ? ' <span class="badge run" style="font-size:10px">actief</span>' : ''}</td><td>${x.trades}</td><td>${x.trades ? x.winrate + '%' : '–'}</td><td class="${x.pnl_usd > 0 ? 'up' : x.pnl_usd < 0 ? 'dn' : ''}">${x.trades ? (x.pnl_usd > 0 ? '+' : '') + usd(x.pnl_usd, 2) : '–'}</td><td>${x.trades ? pct(x.pnl_pct) : '–'}</td></tr>`).join('') + '</tbody>';
+}
+
 function renderBt(r) {
   const pct = v => `<span class="${v >= 0 ? 'up' : 'dn'}">${v > 0 ? '+' : ''}${v}%</span>`;
   $('btRes').innerHTML = `<thead><tr><th>Strategie (${r.dagen} d)</th><th>Trades</th><th>Winrate</th><th>Profit factor</th><th>Volledig</th><th>1e helft</th><th>2e helft</th><th>Max DD</th><th>Fees</th><th>Zonder fees</th></tr></thead><tbody>` +
@@ -229,9 +267,15 @@ async function pollBt() {
 $('bStart').onclick = async () => {
   const live = $('mode').classList.contains('live');
   if (live && !confirm('Je staat op MAINNET met echt geld. Engine starten?')) return;
-  await post('/api/start'); loadStatus();
+  try {
+    $('bStart').disabled = true;
+    await post('/api/start');
+    toast('▶ Bot gestart – eerste controle nu, daarna bij elke 5m-candle');
+    setTimeout(tick, 2500);
+  } catch (e) { toast('Starten mislukt: ' + e.message, true); }
+  loadStatus();
 };
-$('bStop').onclick = async () => { await post('/api/stop'); loadStatus(); };
+$('bStop').onclick = async () => { await post('/api/stop'); toast('⏸ Bot gepauzeerd'); loadStatus(); };
 $('bPanic').onclick = async () => {
   if (!confirm('Open positie sluiten tegen marktprijs, alle orders annuleren en engine pauzeren?')) return;
   try { await post('/api/panic'); alert('Alles gesloten en gepauzeerd.'); } catch (e) { alert('NOODSTOP MISLUKT: ' + e.message + '\nSluit je positie manueel op Deribit!'); }

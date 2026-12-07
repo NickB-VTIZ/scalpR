@@ -12,7 +12,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 import backtest
 import strategies
-from engine import LOG_BUFFER, MODE, Engine, read_trades, setup_logging
+from engine import LOG_BUFFER, MODE, Engine, read_trades, setup_logging, strategy_stats
 
 setup_logging()
 log = logging.getLogger("server")
@@ -100,6 +100,8 @@ def logout():
 def status():
     return jsonify(status=engine.st, settings=engine.settings, csrf=session["csrf"],
                    strategies=strategies.describe(),
+                   stats=strategy_stats(engine.state.get("baseline_usd")),
+                   server_time=int(time.time() * 1000),
                    limits={"risk_pct": float(os.getenv("HARD_MAX_RISK_PCT", "2")),
                            "max_leverage": float(os.getenv("HARD_MAX_LEVERAGE", "5")),
                            "max_position_usd": float(os.getenv("HARD_MAX_POSITION_USD", "10000"))})

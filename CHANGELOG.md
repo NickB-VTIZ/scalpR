@@ -1,5 +1,15 @@
 # Changelog
 
+## 1.2.0
+- Duidelijke status: groene balk "Bot draait" met strategie, laatste controle + resultaat en
+  aftelling tot de volgende candle-close. Start/Pauze-knoppen tonen hun toestand, melding bij klikken.
+- Na Start gebeurt meteen een eerste controle (instappen enkel als de laatste candle < 90 s geleden sloot).
+- Resultaat per strategie (trades, winrate, PnL $, PnL %) sinds de laatste PnL-reset.
+- Testnet/live: exits via SL/TP op Deribit worden nu herkend en met PnL in het journaal gezet.
+- Testnet/live: PnL wordt in BTC gemeten en omgerekend, zodat een stijgende BTC-koers niet als
+  winst van de bot telt. (De PnL-basis wordt hiervoor eenmalig opnieuw gezet.)
+- Papieren positie blijft bewaard na herstart.
+
 ## 1.1.0
 - Strategiekeuze in de interface: Trend-pullback, VWAP-reversion, Bollinger-squeeze breakout,
   NY opening-range breakout. Parameters per strategie.
