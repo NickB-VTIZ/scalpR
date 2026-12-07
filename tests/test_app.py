@@ -285,3 +285,14 @@ def test_icons_and_manifest():
     cl = server.app.test_client()
     for f in ("icon.svg", "icon-192.png", "apple-touch-icon.png", "manifest.webmanifest"):
         assert cl.get(f"/static/{f}").status_code == 200
+
+
+def test_virtual_safety_close_beyond_sl():
+    e = server.engine
+    deribit.Deribit.candles = lambda self, *a, **k: C
+    px = C[-1]["c"]
+    # virtuele long met stop BOVEN de huidige prijs (bv. gemist door herstart) -> moet sluiten
+    e.virtual["ny_orb"] = {"side": "buy", "entry": px * 1.01, "sl": px * 1.005, "tp": px * 1.03, "size": 3000,
+                           "entry_time": time.time(), "entry_candle": C[-1]["t"] + 10**9}
+    e.tick()
+    assert "ny_orb" not in e.virtual

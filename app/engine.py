@@ -502,18 +502,27 @@ class Engine:
         self._save_state()
 
     def _update_virtuals(self, candles, running):
+        price = candles[-1]["c"]
         for sid in list(self.virtual):
             v = self.virtual[sid]
+            long = v["side"] == "buy"
             px, why = check_exit(v, candles)
+            if px is None and ((price <= v["sl"]) if long else (price >= v["sl"])):
+                px, why = price, "SL"          # vangnet: koers staat al voorbij de stop
             if px is not None:
                 self._close_virtual(sid, px, why)
-            elif running and time.time() - v["entry_time"] > self.params(sid).max_bars * 300:
-                self._close_virtual(sid, candles[-1]["c"], "tijdstop")
-        price = candles[-1]["c"]
-        self.st["virtual"] = {
-            sid: {"side": v["side"], "entry": round(v["entry"], 1),
-                  "pnl_usd": round(v["size"] * (price - v["entry"]) / v["entry"] * (1 if v["side"] == "buy" else -1), 2)}
-            for sid, v in self.virtual.items()}
+            elif time.time() - v["entry_time"] > self.params(sid).max_bars * 300:
+                self._close_virtual(sid, price, "tijdstop")   # virtueel: ook als de bot gepauzeerd is
+        out = {}
+        for sid, v in self.virtual.items():
+            d = 1 if v["side"] == "buy" else -1
+            pnl = v["size"] * (price - v["entry"]) / v["entry"] * d
+            risk = v["size"] * abs(v["entry"] - v["sl"]) / v["entry"]
+            out[sid] = {"side": v["side"], "entry": round(v["entry"], 1), "sl": round(v["sl"], 1),
+                        "tp": round(v["tp"], 1), "size": round(v["size"]), "pnl_usd": round(pnl, 2),
+                        "pnl_pct": round(pnl / VIRTUAL_EQUITY * 100, 2), "r": round(pnl / risk, 2) if risk else None,
+                        "sinds": datetime.fromtimestamp(v["entry_time"], tz=timezone.utc).isoformat()}
+        self.st["virtual"] = out
 
     # ---------- monitor-tick (elke 15 s, ook als de bot gepauzeerd is) ----------
     def tick(self):

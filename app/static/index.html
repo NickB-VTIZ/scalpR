@@ -199,7 +199,7 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
 <script>
 let CSRF = '', SETTINGS = null, LIMITS = {};
 const $ = id => document.getElementById(id);
-const usd = (v, d = 0) => v == null ? '–' : '$' + Number(v).toLocaleString('nl-BE', {minimumFractionDigits: d, maximumFractionDigits: d});
+const usd = (v, d = 0) => v == null ? '–' : (v < 0 ? '−$' : '$') + Math.abs(Number(v)).toLocaleString('nl-BE', {minimumFractionDigits: d, maximumFractionDigits: d});
 const LABELS = {
   risk_pct: ['Risico per trade (%)', 'Verlies bij stop als % van equity'],
   max_leverage: ['Max hefboom', ''], daily_loss_pct: ['Dagelijkse verliesgrens (%)', 'Daarna geen trades meer tot middernacht UTC'],
@@ -372,12 +372,12 @@ async function drawChart() {
 
 function renderStats(list) {
   const pct = v => v == null ? '–' : `<span class="${v >= 0 ? 'up' : 'dn'}">${v > 0 ? '+' : ''}${v}%</span>`;
-  const money = v => `<span class="${v > 0 ? 'up' : v < 0 ? 'dn' : ''}">${v > 0 ? '+' : ''}${usd(v, 2)}</span>`;
+  const money = v => `<span class="${v > 0 ? 'up' : v < 0 ? 'dn' : ''}">${v > 0 ? '+' : v < 0 ? '−' : ''}${usd(Math.abs(v), 2)}</span>`;
   const rows = [...list].sort((a, b) => ((b.virtueel || {}).pnl_pct || 0) - ((a.virtueel || {}).pnl_pct || 0));
-  $('stats').innerHTML = '<thead><tr><th>Strategie</th><th>Modus</th><th>Virt. trades</th><th>Virt. winrate</th><th>Virt. PnL %</th><th>Open (virt.)</th><th>Echte trades</th><th>Echte PnL</th><th>Echte PnL %</th></tr></thead><tbody>' +
+  $('stats').innerHTML = '<thead><tr><th>Strategie</th><th>Modus</th><th>Virt. trades</th><th>Virt. winrate</th><th>Virt. PnL %</th><th title="Virtuele positie die nu openstaat (papier, $10.000 per strategie)">Open virtuele positie</th><th>Echte trades</th><th>Echte PnL</th><th>Echte PnL %</th></tr></thead><tbody>' +
     rows.map(x => { const v = x.virtueel || {trades: 0}, e = x.echt || {trades: 0}, m = SETTINGS.modes[x.id], o = (ST.virtual || {})[x.id];
       return `<tr><td>${x.label}</td><td><span class="tag m-${m}" style="border:1px solid">${m}</span></td><td>${v.trades}</td><td>${v.trades ? v.winrate + '%' : '–'}</td><td>${v.trades ? pct(v.pnl_pct) : '–'}</td>` +
-      `<td>${o ? `<span class="${o.side === 'buy' ? 'up' : 'dn'}">${o.side.toUpperCase()}</span> ${money(o.pnl_usd)}` : '–'}</td><td>${e.trades}</td><td>${e.trades ? money(e.pnl_usd) : '–'}</td><td>${e.trades ? pct(e.pnl_pct) : '–'}</td></tr>`; }).join('') + '</tbody>';
+      `<td title="${o ? `Virtuele ${o.side === 'buy' ? 'long' : 'short'} sinds ${new Date(o.sinds).toLocaleString('nl-BE')}\nEntry ${o.entry} · SL ${o.sl} · TP ${o.tp}\nGrootte $${o.size} op een papieren rekening van $10.000` : ''}">${o ? `<span class="${o.side === 'buy' ? 'up' : 'dn'}">${o.side === 'buy' ? 'LONG' : 'SHORT'}</span> @ ${(+o.entry).toLocaleString('nl-BE')} · ${money(o.pnl_usd)}${o.r != null ? ` <span class="tag" title="winst/verlies uitgedrukt in het risico tot de stop">${o.r > 0 ? '+' : ''}${o.r}R</span>` : ''}` : '–'}</td><td>${e.trades}</td><td>${e.trades ? money(e.pnl_usd) : '–'}</td><td>${e.trades ? pct(e.pnl_pct) : '–'}</td></tr>`; }).join('') + '</tbody>';
 }
 
 // ---------- signaal-flash, titel, favicon ----------

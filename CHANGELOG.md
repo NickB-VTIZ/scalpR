@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.7.1
+- "Open virtuele positie": toont LONG/SHORT @ instapprijs, PnL en R-multiple; tooltip met SL/TP/grootte.
+- Negatieve bedragen als −$145,91 i.p.v. $-145,91.
+- Vangnet: een virtuele positie sluit meteen als de koers al voorbij de stop staat (bv. na een herstart).
+- Tijdstop van virtuele posities geldt ook als de bot gepauzeerd is.
+
 ## 1.7.0
 - Nieuw signaal flasht: knipperende groene/rode balk bovenaan, rij licht op, geluid (aan/uit),
   optionele bureaubladmelding, knipperende paginatitel en oranje stip op het icoon.
