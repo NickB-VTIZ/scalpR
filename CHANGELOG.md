@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.2
+- Virtuele trades gebruiken je echte beschikbare equity (dry: papieren rekening, testnet/live: Deribit-saldo)
+  en dezelfde sizing als een echte trade (risico, hefboom, max. positie, liquidatie-beveiliging).
+  Virtuele PnL % is t.o.v. je echte equity.
+- Oude virtuele posities op een afwijkende testnet-koers (>20% van de marktprijs) worden opgeruimd.
+
 ## 1.9.1
 - Grotere posities mogelijk: plafonds blijven in .env (HARD_MAX_RISK_PCT, HARD_MAX_LEVERAGE,
   HARD_MAX_POSITION_USD), hefboom tot het Deribit-maximum van 50x. Backtest gebruikt je hefboom (niet meer max. 5x).

@@ -400,3 +400,21 @@ def test_liquidation_guard_and_high_limits(monkeypatch):
     assert liq > 0.002, "liquidatie moet voorbij de stop liggen"
     e.flatten("test")
     e.save_settings({"risk": {"max_leverage": 3, "risk_pct": 0.5, "max_position_usd": 2000}})
+
+
+def test_virtual_uses_real_equity_and_drops_stale():
+    e = server.engine
+    deribit.Deribit.candles = lambda self, *a, **k: C
+    e.tick()
+    px = e.st["price"]
+    e.st["equity_usd"] = 25_000.0
+    e.virtual = {}
+    e._open_virtual("mrc", {"side": "buy", "sl": px * 0.99, "tp": px * 1.02}, px, C[-1]["t"])
+    real, _ = e.position_usd(25_000.0, 0.01)
+    assert abs(e.virtual["mrc"]["size"] - real) < 1 and e.virtual["mrc"]["eq"] == 25_000.0
+    # positie op oude testnet-koers (47k terwijl markt ~90k) wordt opgeruimd
+    e.virtual["vwap_reversion"] = {"side": "buy", "entry": 47_167.0, "sl": 46_000.0, "tp": 48_500.0, "size": 3000,
+                                   "entry_time": time.time(), "entry_candle": C[-1]["t"], "tf_min": 5}
+    e.tick()
+    assert "vwap_reversion" not in e.virtual and "mrc" in e.virtual
+    e.virtual = {}

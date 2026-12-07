@@ -45,7 +45,7 @@ MAINT_MARGIN = 0.006            # ≈ onderhoudsmarge (benadering) voor de liqui
 TICK_SECONDS = 15
 TF_MIN = dict(backtest.RESOLUTIONS)   # Deribit-resolutie -> minuten ("1" … "1D")
 OFFER_MINUTES = float(os.getenv("OFFER_MINUTES", "5"))  # zo lang kan je een signaal handmatig nemen
-VIRTUAL_EQUITY = 10_000.0
+VIRTUAL_EQUITY = 10_000.0   # enkel nog als terugval zolang de echte equity onbekend is
 FEE = 0.0005  # aangenomen taker-fee voor papier/virtueel, per kant
 
 DEFAULT_RISK = {"risk_pct": 0.5, "max_leverage": 3.0, "daily_loss_pct": 2.0,
@@ -147,7 +147,7 @@ def _stats(path, baseline_usd):
 def strategy_stats(baseline_usd):
     """Per strategie: echte trades (trades.csv) en virtuele trades (virtual.csv), sinds laatste reset."""
     real = _stats(TRADES_FILE, baseline_usd)
-    virt = _stats(VIRTUAL_FILE, VIRTUAL_EQUITY)
+    virt = _stats(VIRTUAL_FILE, baseline_usd or VIRTUAL_EQUITY)
     out = []
     for sid, v in strategies.STRATEGIES.items():
         out.append({"id": sid, "label": v["label"], "echt": real.get(sid), "virtueel": virt.get(sid)})
@@ -482,15 +482,20 @@ class Engine:
         Liquidatie-afstand ≈ 1/hefboom − onderhoudsmarge."""
         return 1 / (stop_pct * 1.25 + MAINT_MARGIN)
 
+    def position_usd(self, eq, stop_pct):
+        """Positiegrootte volgens de risico-instellingen + liquidatie-beveiliging. -> (usd, verkleind?)"""
+        r = self.settings["risk"]
+        usd = min(eq * r["risk_pct"] / 100 / stop_pct, eq * r["max_leverage"], r["max_position_usd"])
+        safe = eq * self.safe_leverage(stop_pct)
+        return (safe, True) if usd > safe else (usd, False)
+
     def _enter_real(self, sid, s, price, eq, candle_t, manual=False):
         r, label = self.settings["risk"], strategies.STRATEGIES[sid]["label"] + (" (handmatig)" if manual else "")
         stop_pct = abs(price - s["sl"]) / price
-        usd = min(eq * r["risk_pct"] / 100 / stop_pct, eq * r["max_leverage"], r["max_position_usd"])
-        safe = eq * self.safe_leverage(stop_pct)
-        if usd > safe:
-            log.warning(f"Positie verkleind van ${usd:,.0f} naar ${safe:,.0f}: anders zou de liquidatie vóór "
+        usd, reduced = self.position_usd(eq, stop_pct)
+        if reduced:
+            log.warning(f"Positie verkleind naar ${usd:,.0f}: anders zou de liquidatie vóór "
                         f"de stop ({stop_pct * 100:.2f}%) liggen")
-            usd = safe
         amount = int(usd // 10 * 10)
         if amount < 10:
             return "positie te klein"
@@ -537,12 +542,14 @@ class Engine:
 
     # ---------- virtuele posities (per strategie) ----------
     def _open_virtual(self, sid, s, price, candle_t):
-        r = self.settings["risk"]
+        """Virtuele positie zoals een echte trade nu zou zijn: zelfde grootte, op basis van je
+        werkelijk beschikbare equity (dry: papieren rekening, testnet/live: Deribit-saldo)."""
+        eq = self.st.get("equity_usd") or VIRTUAL_EQUITY
         stop_pct = abs(price - s["sl"]) / price
-        size = min(VIRTUAL_EQUITY * r["risk_pct"] / 100 / stop_pct, VIRTUAL_EQUITY * r["max_leverage"])
+        size, _ = self.position_usd(eq, stop_pct)
         self.virtual[sid] = {"side": s["side"], "entry": price, "sl": s["sl"], "tp": s["tp"],
                              "size": size, "entry_time": time.time(), "entry_candle": candle_t,
-                             "tf_min": self.tf_min(sid)}
+                             "tf_min": self.tf_min(sid), "eq": eq}
         _append(VIRTUAL_FILE, FIELDS, {"tijd": now_iso(), "mode": "virtueel", "strategie": sid,
                                        "actie": "entry", "side": s["side"], "amount_usd": round(size),
                                        "prijs": round(price, 1), "sl": round_tick(s["sl"]),
@@ -557,7 +564,7 @@ class Engine:
         _append(VIRTUAL_FILE, FIELDS, {"tijd": now_iso(), "mode": "virtueel", "strategie": sid,
                                        "actie": "exit", "side": v["side"], "amount_usd": round(v["size"]),
                                        "prijs": round(price, 1), "reden": reason, "pnl_usd": round(pnl, 2),
-                                       "pnl_pct": round(pnl / VIRTUAL_EQUITY * 100, 3)})
+                                       "pnl_pct": round(pnl / v.get("eq", VIRTUAL_EQUITY) * 100, 3)})
         log.info(f"[virtueel] {strategies.STRATEGIES[sid]['label']} gesloten ({reason}): ${pnl:.2f}")
         self._save_state()
 
@@ -565,6 +572,12 @@ class Engine:
         price = candles[-1]["c"]
         for sid in list(self.virtual):
             v = self.virtual[sid]
+            if abs(v["entry"] - price) / price > 0.2:   # bv. geopend op een afwijkende testnet-koers
+                self.virtual.pop(sid)
+                log.warning(f"Virtuele positie {sid} @ {v['entry']:.1f} verwijderd: wijkt >20% af van de "
+                            f"marktprijs {price:.1f} (oude testnet-koers)")
+                self._save_state()
+                continue
             long = v["side"] == "buy"
             px, why = check_exit(v, candles)
             if px is None and ((price <= v["sl"]) if long else (price >= v["sl"])):
@@ -580,7 +593,8 @@ class Engine:
             risk = v["size"] * abs(v["entry"] - v["sl"]) / v["entry"]
             out[sid] = {"side": v["side"], "entry": round(v["entry"], 1), "sl": round(v["sl"], 1),
                         "tp": round(v["tp"], 1), "size": round(v["size"]), "pnl_usd": round(pnl, 2),
-                        "pnl_pct": round(pnl / VIRTUAL_EQUITY * 100, 2), "r": round(pnl / risk, 2) if risk else None,
+                        "pnl_pct": round(pnl / v.get("eq", VIRTUAL_EQUITY) * 100, 2), "r": round(pnl / risk, 2) if risk else None,
+                        "eq": round(v.get("eq", VIRTUAL_EQUITY)),
                         "sinds": datetime.fromtimestamp(v["entry_time"], tz=timezone.utc).isoformat(),
                         "tf_min": v.get("tf_min", 5)}
         self.st["virtual"] = out

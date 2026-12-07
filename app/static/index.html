@@ -126,7 +126,7 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
   </section>
 
   <section class="card full">
-    <h2>Resultaat per strategie <span style="text-transform:none;letter-spacing:0">(sinds laatste PnL-reset · virtueel = elke strategie haar eigen papieren positie op $10.000)</span></h2>
+    <h2>Resultaat per strategie <span style="text-transform:none;letter-spacing:0">(sinds laatste PnL-reset · virtueel = wat elke strategie zou doen met je echte portfolio, zonder echte orders)</span></h2>
     <div class="tw"><table class="bttab" id="stats"></table></div>
   </section>
 
@@ -398,10 +398,10 @@ function renderStats(list) {
   const pct = v => v == null ? '–' : `<span class="${v >= 0 ? 'up' : 'dn'}">${v > 0 ? '+' : ''}${v}%</span>`;
   const money = v => `<span class="${v > 0 ? 'up' : v < 0 ? 'dn' : ''}">${v > 0 ? '+' : v < 0 ? '−' : ''}${usd(Math.abs(v), 2)}</span>`;
   const rows = [...list].sort((a, b) => ((b.virtueel || {}).pnl_pct || 0) - ((a.virtueel || {}).pnl_pct || 0));
-  $('stats').innerHTML = '<thead><tr><th>Strategie</th><th>Modus</th><th>Virt. trades</th><th>Virt. winrate</th><th>Virt. PnL %</th><th title="Virtuele positie die nu openstaat (papier, $10.000 per strategie)">Open virtuele positie</th><th>Echte trades</th><th>Echte PnL</th><th>Echte PnL %</th></tr></thead><tbody>' +
+  $('stats').innerHTML = '<thead><tr><th>Strategie</th><th>Modus</th><th>Virt. trades</th><th>Virt. winrate</th><th>Virt. PnL %</th><th title="Virtuele positie die nu openstaat: zelfde grootte als een echte trade op je huidige equity">Open virtuele positie</th><th>Echte trades</th><th>Echte PnL</th><th>Echte PnL %</th></tr></thead><tbody>' +
     rows.map(x => { const v = x.virtueel || {trades: 0}, e = x.echt || {trades: 0}, m = SETTINGS.modes[x.id], o = (ST.virtual || {})[x.id];
       return `<tr><td>${x.label}</td><td><span class="tag m-${m}" style="border:1px solid">${m} · ${TFLAB[SETTINGS.tf[x.id]]}</span></td><td>${v.trades}</td><td>${v.trades ? v.winrate + '%' : '–'}</td><td>${v.trades ? pct(v.pnl_pct) : '–'}</td>` +
-      `<td title="${o ? `Virtuele ${o.side === 'buy' ? 'long' : 'short'} sinds ${new Date(o.sinds).toLocaleString('nl-BE')}\nEntry ${o.entry} · SL ${o.sl} · TP ${o.tp}\nGrootte $${o.size} op een papieren rekening van $10.000\nTimeframe ${o.tf_min >= 60 ? o.tf_min / 60 + 'u' : o.tf_min + 'm'}` : ''}">${o ? `<span class="${o.side === 'buy' ? 'up' : 'dn'}">${o.side === 'buy' ? 'LONG' : 'SHORT'}</span> @ ${(+o.entry).toLocaleString('nl-BE')} · ${money(o.pnl_usd)} <span class="${o.pnl_pct >= 0 ? 'up' : 'dn'}" title="van de papieren rekening van $10.000">(${o.pnl_pct > 0 ? '+' : o.pnl_pct < 0 ? '−' : ''}${Math.abs(o.pnl_pct).toLocaleString('nl-BE')}%)</span>${o.r != null ? ` <span class="tag" title="winst/verlies uitgedrukt in het risico tot de stop">${o.r > 0 ? '+' : ''}${o.r}R</span>` : ''}` : '–'}</td><td>${e.trades}</td><td>${e.trades ? money(e.pnl_usd) : '–'}</td><td>${e.trades ? pct(e.pnl_pct) : '–'}</td></tr>`; }).join('') + '</tbody>';
+      `<td title="${o ? `Virtuele ${o.side === 'buy' ? 'long' : 'short'} sinds ${new Date(o.sinds).toLocaleString('nl-BE')}\nEntry ${o.entry} · SL ${o.sl} · TP ${o.tp}\nGrootte $${o.size.toLocaleString('nl-BE')} (op basis van je equity van $${o.eq.toLocaleString('nl-BE')} bij instap)\nTimeframe ${o.tf_min >= 60 ? o.tf_min / 60 + 'u' : o.tf_min + 'm'}` : ''}">${o ? `<span class="${o.side === 'buy' ? 'up' : 'dn'}">${o.side === 'buy' ? 'LONG' : 'SHORT'}</span> @ ${(+o.entry).toLocaleString('nl-BE')} · ${money(o.pnl_usd)} <span class="${o.pnl_pct >= 0 ? 'up' : 'dn'}" title="van je equity bij instap">(${o.pnl_pct > 0 ? '+' : o.pnl_pct < 0 ? '−' : ''}${Math.abs(o.pnl_pct).toLocaleString('nl-BE')}%)</span>${o.r != null ? ` <span class="tag" title="winst/verlies uitgedrukt in het risico tot de stop">${o.r > 0 ? '+' : ''}${o.r}R</span>` : ''}` : '–'}</td><td>${e.trades}</td><td>${e.trades ? money(e.pnl_usd) : '–'}</td><td>${e.trades ? pct(e.pnl_pct) : '–'}</td></tr>`; }).join('') + '</tbody>';
 }
 
 // ---------- signaal-flash, titel, favicon ----------
