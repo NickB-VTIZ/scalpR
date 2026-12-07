@@ -35,7 +35,7 @@ def test_backtest_runs():
 def test_engine_paper_steps():
     for n in range(260, 400):
         deribit.Deribit.candles = lambda self, *a, n=n, **k: C[:n]
-        server.engine.step()
+        server.engine.step(force=True)
     assert server.engine.st["equity_usd"] is not None
 
 
@@ -93,7 +93,7 @@ def login():
 def run_steps(a=260, b=400):
     for n in range(a, b):
         deribit.Deribit.candles = lambda self, *a, n=n, **k: C[:n]
-        server.engine.step()
+        server.engine.step(force=True)
 
 
 def test_modes_and_reset_pnl():
@@ -178,7 +178,7 @@ def test_live_exit_detection_and_btc_pnl(monkeypatch):
     monkeypatch.setitem(strategies.STRATEGIES["trend_pullback"], "signal",
                         lambda c, i, n, p: {"side": "buy", "sl": c[-1]["c"] * 0.99, "tp": c[-1]["c"] * 1.02})
     e.st["trades_today"] = 0; e.st["halted_today"] = False
-    e.step()
+    e.step(force=True)
     assert e.state["open_trade"] and api.size > 0
     api.size, api.eq_btc = 0, 1.002     # Deribit sluit via TP: +0.002 BTC
     e.refresh_account()
@@ -308,7 +308,7 @@ def test_manual_take_offer(monkeypatch):
     monkeypatch.setitem(strategies.STRATEGIES["mrc"], "signal",
                         lambda c, i, n, p: {"side": "buy", "sl": c[-1]["c"] * 0.99, "tp": c[-1]["c"] * 1.02})
     e.st["trades_today"] = 0; e.st["halted_today"] = False
-    e.step()
+    e.step(force=True)
     assert not e.paper, "signaal-modus mag niet zelf handelen"
     cl, csrf = login()
     offers = cl.get("/api/status").get_json()["status"]["offers"]
@@ -321,6 +321,63 @@ def test_manual_take_offer(monkeypatch):
     # tweede keer kan niet meer
     assert cl.post("/api/offers/take", json={"id": oid}, headers={"X-CSRF": csrf}).status_code == 400
     # nieuw signaal terwijl positie open: geen aanbod
-    e.step()
+    e.step(force=True)
     assert all(o["probleem"] for o in e.offers_view()) or not e.offers
     e.flatten("test")
+
+
+def test_timeframe_per_strategy(monkeypatch):
+    import engine
+    import strategies
+    e = server.engine
+    deribit.Deribit.candles = lambda self, *a, **k: C
+    r = e.save_settings({"tf": {"mrc": "60", "bb_squeeze": "7"}})
+    assert r["tf"]["mrc"] == "60" and r["tf"]["bb_squeeze"] == "5"   # ongeldige tf -> 5m
+    e.save_settings({"modes": {k: "uit" for k in strategies.STRATEGIES} | {"mrc": "signaal", "trend_pullback": "signaal"},
+                     "tf": {"trend_pullback": "5"}})
+    seen = []
+    for sid in ("mrc", "trend_pullback"):
+        monkeypatch.setitem(strategies.STRATEGIES[sid], "signal", lambda c, i, n, p, sid=sid: seen.append(sid))
+    e.last_eval = {}
+    # 12:05 UTC: 5m-candle sloot, 1u-candle niet
+    monkeypatch.setattr(engine.time, "time", lambda: 1_800_000_000 - 1_800_000_000 % 3600 + 300 + 5)
+    e._step()
+    assert seen == ["trend_pullback"]
+
+
+def test_testnet_orders_use_percent_distance(monkeypatch):
+    import engine
+    import strategies
+
+    class FakeApi:
+        size, avg = 0, 0
+        def candles(self, *a, **k): return C
+        def equity_btc(self): return 1.0
+        def position(self, inst): return self.size, self.avg
+        def open_orders(self, inst): return []
+        def cancel_all(self, inst): pass
+        def market(self, side, inst, amount, **k): self.size, self.avg = amount, 50_000.0   # testnet-koers wijkt af
+        def stop_market(self, side, inst, amount, trigger): self.sl = trigger
+        def limit(self, side, inst, amount, price, **k): self.tp = price
+
+    monkeypatch.setattr(engine, "MODE", "testnet")
+    e = server.engine
+    api = FakeApi()
+    monkeypatch.setattr(e, "api", api)
+    e.state, e.virtual, e.paper = {}, {}, None
+    e.refresh_market(); e.refresh_account()
+    px = e.st["price"]
+    e.st["trades_today"] = 0; e.st["halted_today"] = False
+    assert e._enter_real("mrc", {"side": "buy", "sl": px * 0.99, "tp": px * 1.02}, px, 10_000, C[-1]["t"]) is None
+    assert abs(api.sl - 49_500) < 1 and abs(api.tp - 51_000) < 1     # -1% / +2% t.o.v. testnet-fill
+    ot = e.state["open_trade"]
+    assert abs(ot["ref_sl"] - px * 0.99) < 1 and ot["tf_min"] == e.tf_min("mrc")
+    e.state["open_trade"] = None
+
+
+def test_chart_timeframe():
+    cl, _ = login()
+    deribit.Deribit.candles = lambda self, *a, **k: C
+    server.engine.tick()
+    assert cl.get("/api/chart?tf=60").get_json()["tf"] == "60"
+    assert cl.get("/api/chart?tf=bogus").get_json()["tf"] == "5"

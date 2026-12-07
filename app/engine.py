@@ -20,6 +20,7 @@ from collections import deque
 from dataclasses import asdict
 from datetime import datetime, timezone
 
+import backtest
 import chartdata
 import notify
 import strategies
@@ -40,6 +41,7 @@ HARD_MAX_RISK = float(os.getenv("HARD_MAX_RISK_PCT", "2"))
 HARD_MAX_LEV = float(os.getenv("HARD_MAX_LEVERAGE", "5"))
 HARD_MAX_POS = float(os.getenv("HARD_MAX_POSITION_USD", "10000"))
 TICK_SECONDS = 15
+TF_MIN = dict(backtest.RESOLUTIONS)   # Deribit-resolutie -> minuten ("1" … "1D")
 OFFER_MINUTES = float(os.getenv("OFFER_MINUTES", "5"))  # zo lang kan je een signaal handmatig nemen
 VIRTUAL_EQUITY = 10_000.0
 FEE = 0.0005  # aangenomen taker-fee voor papier/virtueel, per kant
@@ -171,8 +173,11 @@ class Engine:
             raise SystemExit(f"Onbekende MODE={MODE}")
         self.api = Deribit(os.getenv("DERIBIT_CLIENT_ID"), os.getenv("DERIBIT_CLIENT_SECRET"),
                            testnet=(MODE != "live"))
-        # dry: marktdata van mainnet (publiek). testnet/live: van het eigen platform.
-        self.market = Deribit(testnet=False) if MODE == "dry" else self.api
+        # Marktdata (signalen, virtuele posities, grafiek) ALTIJD van mainnet: de testnet-koers
+        # wijkt soms duizenden dollars af. Testnet-orders gebruiken %-afstanden t.o.v. de testnet-fill.
+        self.market = Deribit(testnet=False)
+        self.tf_cache = {}
+        self.last_eval = {}   # sid -> starttijd van de laatst geëvalueerde gesloten candle
         self.lock = threading.RLock()
         self.cycle = threading.RLock()  # tick() en step() nooit tegelijk
         self.thread = None
@@ -244,7 +249,8 @@ class Engine:
     def load_settings(self):
         s = {"risk": dict(DEFAULT_RISK), "params": strategies.default_params(),
              "modes": {k: ("handelen" if k == strategies.DEFAULT else "signaal")
-                       for k in strategies.STRATEGIES}}
+                       for k in strategies.STRATEGIES},
+             "tf": {k: "5" for k in strategies.STRATEGIES}}
         if os.path.exists(SETTINGS_FILE):
             try:
                 saved = json.load(open(SETTINGS_FILE))
@@ -254,6 +260,7 @@ class Engine:
                 for k, v in saved.get("params", {}).items():
                     if k in s["params"]:
                         s["params"][k].update(v)
+                s["tf"].update({k: str(v) for k, v in saved.get("tf", {}).items() if k in s["tf"]})
                 if "modes" in saved:
                     s["modes"].update({k: v for k, v in saved["modes"].items() if k in s["modes"]})
                 elif saved.get("active") in strategies.STRATEGIES:  # formaat v1.1/v1.2
@@ -274,6 +281,8 @@ class Engine:
                        if k in strategies.STRATEGIES}
         s["modes"] = {k: (s["modes"].get(k) if s["modes"].get(k) in MODES else "uit")
                       for k in strategies.STRATEGIES}
+        s["tf"] = {k: (str(s.get("tf", {}).get(k)) if str(s.get("tf", {}).get(k)) in TF_MIN else "5")
+                   for k in strategies.STRATEGIES}
         return s
 
     def save_settings(self, new):
@@ -283,7 +292,8 @@ class Engine:
                 if k in params:
                     params[k].update(v)
             modes = {**self.settings["modes"], **new.get("modes", {})}
-            s = {"risk": {**self.settings["risk"], **new.get("risk", {})}, "params": params, "modes": modes}
+            tfs = {**self.settings["tf"], **{k: str(v) for k, v in new.get("tf", {}).items()}}
+            s = {"risk": {**self.settings["risk"], **new.get("risk", {})}, "params": params, "modes": modes, "tf": tfs}
             self.settings = self._clamp(s)
             # virtuele posities van uitgezette strategieën sluiten
             for sid in [k for k in self.virtual if self.settings["modes"][k] == "uit"]:
@@ -292,11 +302,41 @@ class Engine:
             json.dump(self.settings, open(tmp, "w"), indent=2)
             os.replace(tmp, SETTINGS_FILE)
             log.info("Instellingen bijgewerkt: " + ", ".join(
-                f"{strategies.STRATEGIES[k]['label']}={v}" for k, v in self.settings["modes"].items()))
+                f"{strategies.STRATEGIES[k]['label']}={v}/{self.tf_label(k)}" for k, v in self.settings["modes"].items()))
         return self.settings
 
     def params(self, sid):
         return strategies.make_params(sid, self.settings["params"][sid])
+
+    def tf_min(self, sid):
+        return TF_MIN[self.settings["tf"][sid]]
+
+    def tf_label(self, sid):
+        m = self.tf_min(sid)
+        return "1d" if m == 1440 else f"{m // 60}u" if m >= 60 else f"{m}m"
+
+    def candles_tf(self, res, max_age=10):
+        """Candles van mainnet voor een timeframe (laatste ≈450), kort gecachet."""
+        hit = self.tf_cache.get(res)
+        if hit and time.time() - hit[0] < max_age:
+            return hit[1]
+        tfms = TF_MIN[res] * 60_000
+        end = int(time.time() * 1000)
+        c = self.market.candles(INSTRUMENT, res, end - 450 * tfms, end)
+        self.tf_cache[res] = (time.time(), c)
+        return c
+
+    @staticmethod
+    def closed_only(candles, res):
+        tfms = TF_MIN[res] * 60_000
+        now = time.time() * 1000
+        return [c for c in candles if c["t"] + tfms <= now + 1000]
+
+    def next_close(self):
+        """Seconden tot de eerstvolgende candle-close van een ingeschakelde strategie."""
+        now = time.time()
+        secs = [TF_MIN[self.settings["tf"][sid]] * 60 for sid in self.enabled()] or [300]
+        return min(t - now % t for t in secs)
 
     def enabled(self):
         return [k for k, m in self.settings["modes"].items() if m != "uit"]
@@ -448,9 +488,10 @@ class Engine:
                 self.api.market(side, INSTRUMENT, amount)
                 filled, avg = self.api.position(INSTRUMENT)
                 amount = abs(filled)
-                d_sl, d_tp = abs(price - s["sl"]), abs(price - s["tp"])
-                sl = avg - d_sl if side == "buy" else avg + d_sl
-                tp = avg + d_tp if side == "buy" else avg - d_tp
+                # %-afstanden: werkt ook als de testnet-koers ver van mainnet ligt
+                p_sl, p_tp = abs(price - s["sl"]) / price, abs(price - s["tp"]) / price
+                sl = avg * (1 - p_sl) if side == "buy" else avg * (1 + p_sl)
+                tp = avg * (1 + p_tp) if side == "buy" else avg * (1 - p_tp)
                 self.api.stop_market(exit_side, INSTRUMENT, amount, round_tick(sl))
                 self.api.limit(exit_side, INSTRUMENT, amount, round_tick(tp))
             except DeribitError as e:
@@ -465,6 +506,8 @@ class Engine:
                 "strategy": sid, "label": label, "side": side, "amount": amount,
                 "entry_time": time.time(), "entry": round(avg, 1),
                 "u_before": self.state.get("last_u") if self.trading() else self.paper_eq,
+                "tf_min": self.tf_min(sid), "ref_entry": round(price, 1), "ref_sl": round(s["sl"], 1),
+                "ref_tp": round(s["tp"], 1),
             }
             self.state["paper"] = self.paper
             self._save_state()
@@ -485,7 +528,8 @@ class Engine:
         stop_pct = abs(price - s["sl"]) / price
         size = min(VIRTUAL_EQUITY * r["risk_pct"] / 100 / stop_pct, VIRTUAL_EQUITY * r["max_leverage"])
         self.virtual[sid] = {"side": s["side"], "entry": price, "sl": s["sl"], "tp": s["tp"],
-                             "size": size, "entry_time": time.time(), "entry_candle": candle_t}
+                             "size": size, "entry_time": time.time(), "entry_candle": candle_t,
+                             "tf_min": self.tf_min(sid)}
         _append(VIRTUAL_FILE, FIELDS, {"tijd": now_iso(), "mode": "virtueel", "strategie": sid,
                                        "actie": "entry", "side": s["side"], "amount_usd": round(size),
                                        "prijs": round(price, 1), "sl": round_tick(s["sl"]),
@@ -514,7 +558,7 @@ class Engine:
                 px, why = price, "SL"          # vangnet: koers staat al voorbij de stop
             if px is not None:
                 self._close_virtual(sid, px, why)
-            elif time.time() - v["entry_time"] > self.params(sid).max_bars * 300:
+            elif time.time() - v["entry_time"] > self.params(sid).max_bars * v.get("tf_min", 5) * 60:
                 self._close_virtual(sid, price, "tijdstop")   # virtueel: ook als de bot gepauzeerd is
         out = {}
         for sid, v in self.virtual.items():
@@ -524,7 +568,8 @@ class Engine:
             out[sid] = {"side": v["side"], "entry": round(v["entry"], 1), "sl": round(v["sl"], 1),
                         "tp": round(v["tp"], 1), "size": round(v["size"]), "pnl_usd": round(pnl, 2),
                         "pnl_pct": round(pnl / VIRTUAL_EQUITY * 100, 2), "r": round(pnl / risk, 2) if risk else None,
-                        "sinds": datetime.fromtimestamp(v["entry_time"], tz=timezone.utc).isoformat()}
+                        "sinds": datetime.fromtimestamp(v["entry_time"], tz=timezone.utc).isoformat(),
+                        "tf_min": v.get("tf_min", 5)}
         self.st["virtual"] = out
 
     # ---------- handmatig een signaal nemen ----------
@@ -595,7 +640,7 @@ class Engine:
         eq, size = self.refresh_account()
         ot = self.state.get("open_trade")
         if running and size and ot:
-            if time.time() - ot["entry_time"] > self.params(ot["strategy"]).max_bars * 300:
+            if time.time() - ot["entry_time"] > self.params(ot["strategy"]).max_bars * ot.get("tf_min", 5) * 60:
                 self.flatten("tijdstop")
         # voorbeeld: signalen die zich in de lopende candle vormen (niet verhandeld)
         forming = []
@@ -603,21 +648,23 @@ class Engine:
             for sid in self.enabled():
                 st, p = strategies.STRATEGIES[sid], self.params(sid)
                 try:
-                    s = st["signal"](candles, st["prepare"](candles, p), len(candles) - 1, p)
+                    cs = self.candles_tf(self.settings["tf"][sid], max_age=TICK_SECONDS)
+                    s = st["signal"](cs, st["prepare"](cs, p), len(cs) - 1, p)
                 except Exception:
                     s = None
                 if s:
-                    forming.append({"id": sid, "label": st["label"], "side": s["side"]})
+                    forming.append({"id": sid, "label": st["label"], "side": s["side"], "tf": self.tf_label(sid)})
         self.offers = {k: v for k, v in self.offers.items() if v["expires"] > time.time() - 3600}
         self.st.update(forming=forming, last_tick=now_iso(), offers=self.offers_view(),
                        taken_offers=self.state.get("taken_offers", [])[-50:])
 
     # ---------- candle-close: signalen bevestigen ----------
-    def step(self, first=False):
+    def step(self, first=False, force=False):
+        """force=True: alle strategieën nu evalueren (tests / handmatig)."""
         with self.cycle:
-            self._step(first)
+            self._step(first, force)
 
-    def _step(self, first=False):
+    def _step(self, first=False, force=False):
         candles = self.refresh_market()
         closed = candles[:-1]
         price = closed[-1]["c"]
@@ -629,7 +676,6 @@ class Engine:
                     self._close_paper(px, why)
             self._update_virtuals(closed, True)
         eq, size = self.refresh_account()
-        self.st["last_check"] = now_iso()
 
         if not self.st["halted_today"] and self.st["pnl_today_usd"] < -self.st["day_start_eq"] * r["daily_loss_pct"] / 100:
             self.st["halted_today"] = True
@@ -641,15 +687,28 @@ class Engine:
         if not size and self.trading() and self.api.open_orders(INSTRUMENT):
             self.api.cancel_all(INSTRUMENT)
 
-        age = time.time() - (closed[-1]["t"] / 1000 + 300)
-        stale = first and age > 90
-        results = []
+        price = self.st["price"] or price          # actuele koers (mainnet)
+        entry_candle = candles[-1]["t"]           # lopende 5m-candle: daar begint de positie
+        boundary = int(time.time() // 60 * 60)
+        results, checked, by_tf = [], [], {}
         for sid in self.enabled():
+            res = self.settings["tf"][sid]
+            tfsec = TF_MIN[res] * 60
+            if not (first or force) and boundary % min(tfsec, 3600) != 0:
+                continue                          # candle van deze timeframe is nog niet gesloten
+            if res not in by_tf:
+                by_tf[res] = self.closed_only(self.candles_tf(res, max_age=0), res)
+            tclosed = by_tf[res]
+            if len(tclosed) < 30 or self.last_eval.get(sid) == tclosed[-1]["t"]:
+                continue                          # geen nieuwe gesloten candle -> niet dubbel signaleren
+            self.last_eval[sid] = tclosed[-1]["t"]
+            checked.append(f"{strategies.STRATEGIES[sid]['label']} ({self.tf_label(sid)})")
             mode = self.settings["modes"][sid]
             st, p = strategies.STRATEGIES[sid], self.params(sid)
-            s = st["signal"](closed, st["prepare"](closed, p), len(closed) - 1, p)
+            s = st["signal"](tclosed, st["prepare"](tclosed, p), len(tclosed) - 1, p)
             if not s:
                 continue
+            stale = first and time.time() - (tclosed[-1]["t"] / 1000 + tfsec) > 90
             long = s["side"] == "buy"
             if (s["sl"] >= price or s["tp"] <= price) if long else (s["sl"] <= price or s["tp"] >= price):
                 log.warning(f"Ongeldig signaal genegeerd ({st['label']}): {s}")
@@ -659,7 +718,7 @@ class Engine:
                 continue
             # virtuele positie per strategie
             if sid not in self.virtual:
-                self._open_virtual(sid, s, price, closed[-1]["t"] + 300_000)
+                self._open_virtual(sid, s, price, entry_candle)
             # echte positie: één tegelijk, enkel voor strategieën op 'handelen'
             if mode != "handelen":
                 actie = "enkel signaal"
@@ -673,17 +732,17 @@ class Engine:
             elif self.st["trades_today"] >= r["max_trades_day"]:
                 actie = "niet gehandeld: max. trades vandaag"
             else:
-                err = self._enter_real(sid, s, price, eq, closed[-1]["t"] + 300_000)
+                err = self._enter_real(sid, s, price, eq, entry_candle)
                 actie = f"niet gehandeld: {err}" if err else "gehandeld"
                 if not err:
                     size = 1
-            row = {"tijd": now_iso(), "strategie": sid, "modus": mode, "side": s["side"],
+            row = {"tijd": now_iso(), "strategie": sid, "modus": f"{mode} · {self.tf_label(sid)}", "side": s["side"],
                    "prijs": round(price, 1), "sl": round_tick(s["sl"]), "tp": round_tick(s["tp"]), "actie": actie}
             _append(SIGNALS_FILE, SIGNAL_FIELDS, row)
             if actie.endswith("handmatig te nemen"):
                 oid = f"{row['tijd']}|{sid}"
                 self.offers[oid] = {"id": oid, "strategy": sid, "label": st["label"], "side": s["side"],
-                                    "sl": s["sl"], "tp": s["tp"], "price": price, "candle": closed[-1]["t"] + 300_000,
+                                    "sl": s["sl"], "tp": s["tp"], "price": price, "candle": entry_candle,
                                     "expires": time.time() + OFFER_MINUTES * 60, "tijd": row["tijd"]}
             self.st["last_signal"] = {**row, "label": st["label"]}
             results.append(f"{st['label']}: {s['side'].upper()} ({actie})")
@@ -694,20 +753,23 @@ class Engine:
                 notify.send(f"scalpR signaal – {st['label']}: {s['side'].upper()} @ {price:.1f} "
                             f"(SL {s['sl']:.1f}, TP {s['tp']:.1f}) – {actie}{extra}")
         self._save_state()
+        if not checked:
+            return                                # deze minuut sloot er geen relevante candle
+        self.st["last_check"] = now_iso()
         if results:
             self.st["last_result"] = " · ".join(results)
         elif self.state.get("open_trade"):
             self.st["last_result"] = f"positie open ({self.state['open_trade']['label']}) – geen nieuwe signalen"
         else:
-            self.st["last_result"] = f"geen signaal ({len(self.enabled())} strategieën actief)"
+            self.st["last_result"] = f"geen signaal · gecontroleerd: {', '.join(checked)}"
         log.info(f"Controle {datetime.now():%H:%M} – {self.st['last_result']}")
 
     def _loop(self):
         errors, first = 0, True
         while not self.stop_evt.is_set():
             if not first:
-                wait = 300 - time.time() % 300 + 5
-                self.st["next_check"] = int((time.time() + wait) * 1000)
+                self.st["next_check"] = int((time.time() + self.next_close() + 5) * 1000)
+                wait = 60 - time.time() % 60 + 5      # elke minuut: strategieën met een gesloten candle
                 if self.stop_evt.wait(wait):
                     break
             try:
@@ -731,18 +793,24 @@ class Engine:
                 notify.send(f"scalpR: onverwachte fout, bot gepauzeerd: {e!r}")
                 self.stop()
 
-    def chart(self):
+    def chart(self, res="5"):
+        res = res if res in TF_MIN else "5"
+        candles = list(self.candles) if res == "5" else self.candles_tf(res, max_age=20)
         with self.lock:
-            candles = list(self.candles)
             if not candles:
                 return {}
-            d = chartdata.build(candles, self.settings, DATA)
+            d = chartdata.build(candles, self.settings, DATA, TF_MIN[res] * 60)
+            d["tf"] = res
             lines = []
             if self.st["position_usd"] and self.st["sl"]:
                 ot = self.state.get("open_trade") or {}
-                lines += [{"price": self.st["avg_price"], "color": "#ffffff", "title": f"ECHT {ot.get('label', '')}"},
-                          {"price": self.st["sl"], "color": "#f85149", "title": "ECHT SL"},
-                          {"price": self.st["tp"], "color": "#3fb950", "title": "ECHT TP"}]
+                # testnet: niveaus van de testnet-order liggen niet op de mainnet-grafiek -> referentie tonen
+                ref = MODE == "testnet" and ot.get("ref_entry")
+                en, sl, tp = ((ot["ref_entry"], ot["ref_sl"], ot["ref_tp"]) if ref
+                              else (self.st["avg_price"], self.st["sl"], self.st["tp"]))
+                lines += [{"price": en, "color": "#ffffff", "title": f"ECHT {ot.get('label', '')}"},
+                          {"price": sl, "color": "#f85149", "title": "ECHT SL"},
+                          {"price": tp, "color": "#3fb950", "title": "ECHT TP"}]
             for sid, v in self.virtual.items():
                 col = chartdata.COLORS.get(sid, "#888")
                 lines += [{"price": v["entry"], "color": col, "title": f"{chartdata.SHORT[sid]} in", "strategy": sid},

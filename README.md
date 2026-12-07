@@ -45,7 +45,7 @@ Tests lokaal: `pip install -r requirements.txt pytest && pytest -q tests`
 | Mean Reversion Channel | Terug naar het gemiddelde nadat de koers buiten het buitenkanaal (SuperSmoother ± π × gem. range) ging en weer binnen sluit |
 | NY opening-range breakout | Uitbraak uit de range van de eerste 30 min na 9:30 New York |
 
-Per strategie kies je een modus:
+Per strategie kies je een **timeframe** (1m – 1d) en een modus:
 - **uit**
 - **signaal**: meldt signalen en houdt een *virtuele* positie bij (eigen papieren rekening van $10.000)
 - **handelen**: zoals signaal, en opent ook echte orders
@@ -54,7 +54,7 @@ Deribit kent per account één nettopositie op BTC-PERPETUAL, dus er is maximaal
 het eerste bevestigde signaal van een strategie op "handelen" opent ze. De tabel "Resultaat per strategie"
 toont virtuele en echte resultaten naast elkaar.
 
-Signalen worden bevestigd bij het sluiten van een 5m-candle. Daarnaast volgt een monitor elke 15 s de markt
+Signalen worden bevestigd bij het sluiten van een candle van de gekozen timeframe (de engine kijkt elke minuut). Daarnaast volgt een monitor elke 15 s de markt
 (stops/targets/tijdstop en signalen "in vorming").
 
 Vergelijk de strategieën eerst met de backtest ("Alle strategieën vergelijken").

@@ -32,7 +32,7 @@ def _rows(path):
         return list(csv.DictReader(f))
 
 
-def build(candles, settings, data_dir):
+def build(candles, settings, data_dir, tf_sec=300):
     if not candles:
         return {}
     t0, t1 = candles[0]["t"] // 1000, candles[-1]["t"] // 1000
@@ -86,7 +86,7 @@ def build(candles, settings, data_dir):
     def add(sid, ts, **m):
         if ts is None:
             return
-        t = ts // 300 * 300
+        t = ts // tf_sec * tf_sec
         if t0 <= t <= t1:
             markers.append({"strategy": sid, "time": t, **m})
 
@@ -94,7 +94,7 @@ def build(candles, settings, data_dir):
         ts = _ts(r["tijd"])
         sid = r["strategie"]
         buy = r["side"] == "buy"
-        add(sid, ts and ts - 300, position="belowBar" if buy else "aboveBar",
+        add(sid, ts and ts - 60, position="belowBar" if buy else "aboveBar",
             shape="arrowUp" if buy else "arrowDown", color=COLORS.get(sid, "#888"),
             text=f"{SHORT.get(sid, sid)} {'BUY' if buy else 'SELL'}",
             info=f"{strategies.STRATEGIES.get(sid, {}).get('label', sid)}: {r['side'].upper()} @ {r['prijs']} – {r['actie']}")

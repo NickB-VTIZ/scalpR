@@ -102,7 +102,7 @@ def status():
     engine.st["offers"] = engine.offers_view()
     engine.st["taken_offers"] = engine.state.get("taken_offers", [])[-50:]
     return jsonify(status=engine.st, settings=engine.settings, csrf=session["csrf"],
-                   strategies=strategies.describe(),
+                   strategies=strategies.describe(), timeframes=list(backtest.RESOLUTIONS),
                    stats=strategy_stats(engine.state.get("baseline_usd")),
                    server_time=int(time.time() * 1000),
                    limits={"risk_pct": float(os.getenv("HARD_MAX_RISK_PCT", "2")),
@@ -113,7 +113,7 @@ def status():
 @app.get("/api/chart")
 @auth
 def chart():
-    return jsonify(engine.chart())
+    return jsonify(engine.chart(request.args.get("tf", "5")))
 
 
 @app.get("/api/trades")

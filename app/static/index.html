@@ -105,7 +105,7 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
   </section>
 
   <section class="card chart">
-    <div class="chead"><h2 style="margin:0">BTC-PERPETUAL · 5m</h2><div id="ctoggles" class="ctoggles"></div></div>
+    <div class="chead"><h2 style="margin:0;display:flex;align-items:center;gap:8px">BTC-PERPETUAL <select id="chTf" class="sel" style="width:auto;padding:3px 6px"></select></h2><div id="ctoggles" class="ctoggles"></div></div>
     <div id="chart"></div>
     <div id="cinfo" class="cinfo">Scroll = zoomen · slepen = verschuiven · dubbelklik op de tijdas = reset · beweeg over een marker voor details</div>
   </section>
@@ -113,7 +113,7 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
   <section class="card side">
     <h2>Strategieën</h2>
     <div id="modes"></div>
-    <div class="warn" style="margin-top:6px">Uit = niets · Signaal = melden + virtuele positie · Handelen = ook echte orders (max. 1 echte positie tegelijk; eerste signaal wint).</div>
+    <div class="warn" style="margin-top:6px">Per strategie: timeframe + modus. Uit = niets · Signaal = melden + virtuele positie · Handelen = ook echte orders (max. 1 echte positie tegelijk; eerste signaal wint). Een hogere timeframe (1u, 4u…) vangt langere trends; de tijdstop in de parameters telt in candles van die timeframe.</div>
     <details style="margin-top:6px"><summary>Parameters bewerken</summary>
       <select id="stratSel" class="sel"></select>
       <div id="stratDesc" style="color:var(--mut);font-size:12px;margin:8px 0;line-height:1.5"></div>
@@ -217,7 +217,7 @@ function renderRunbar() {
   if (ST.next_check) { const left = Math.max(0, Math.round((ST.next_check - (Date.now() + CLOCK)) / 1000)); cd = left ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'nu…'; }
   el.className = 'runbar on';
   const m = SETTINGS.modes, nH = Object.values(m).filter(v => v === 'handelen').length, nS = Object.values(m).filter(v => v === 'signaal').length;
-  const form = (ST.forming || []).map(f => `${f.label} ${f.side.toUpperCase()}`).join(', ');
+  const form = (ST.forming || []).map(f => `${f.label} (${f.tf}) ${f.side.toUpperCase()}`).join(', ');
   el.innerHTML = `<span><b class="up">● Bot draait</b> sinds ${hm(ST.started_at)}</span><span><b>${nH}</b> handelen · <b>${nS}</b> signaal</span><span>Live monitor: <b>${hm(ST.last_tick)}</b> (elke 15 s)</span><span>Candle-controle: <b>${hm(ST.last_check)}</b> – ${ST.last_result || '…'}</span><span>Volgende candle-close over <span class="cd">${cd}</span></span>` +
     (form ? `<span>In vorming: <b style="color:var(--acc)">${form}</b> <span class="tag">bevestiging bij candle-close</span></span>` : '');
 }
@@ -232,8 +232,12 @@ async function api(path, opts = {}) {
 }
 const post = (p, body = {}) => api(p, {method: 'POST', body: JSON.stringify(body)});
 
+const TFLAB = {'1': '1m', '3': '3m', '5': '5m', '10': '10m', '15': '15m', '30': '30m', '60': '1u', '120': '2u', '180': '3u', '360': '6u', '720': '12u', '1D': '1d'};
 function buildModes() {
-  $('modes').innerHTML = STRATS.map(x => { const m = SETTINGS.modes[x.id]; return `<div class="mrow"><span title="${x.description}">${x.label}</span><select class="sel m-${m}" data-mode="${x.id}">${['uit', 'signaal', 'handelen'].map(o => `<option ${o === m ? 'selected' : ''}>${o}</option>`).join('')}</select></div>`; }).join('');
+  $('modes').innerHTML = STRATS.map(x => { const m = SETTINGS.modes[x.id], tf = SETTINGS.tf[x.id];
+    return `<div class="mrow"><span title="${x.description}">${x.label}</span><span style="display:flex;gap:6px">` +
+      `<select class="sel" data-tf="${x.id}" title="Timeframe waarop deze strategie signalen zoekt en handelt">${Object.entries(TFLAB).filter(([k]) => k !== '10').map(([k, l]) => `<option value="${k}" ${k === tf ? 'selected' : ''}>${l}</option>`).join('')}</select>` +
+      `<select class="sel m-${m}" data-mode="${x.id}">${['uit', 'signaal', 'handelen'].map(o => `<option ${o === m ? 'selected' : ''}>${o}</option>`).join('')}</select></span></div>`; }).join('');
   document.querySelectorAll('[data-mode]').forEach(e => e.onchange = () => { e.className = 'sel m-' + e.value; });
 }
 function buildStrat() {
@@ -278,7 +282,7 @@ async function loadStatus() {
   $('kTot').textContent = (s.pnl_total_usd >= 0 ? '+' : '') + usd(s.pnl_total_usd, 2);
   $('kTot').className = 'v ' + (s.pnl_total_usd >= 0 ? 'up' : 'dn');
   $('kSince').textContent = s.pnl_since ? 'sinds ' + new Date(s.pnl_since).toLocaleString('nl-BE') : '';
-  $('kPos').innerHTML = s.position_usd ? `<span class="${s.position_usd > 0 ? 'up' : 'dn'}">${s.position_usd > 0 ? 'LONG' : 'SHORT'} ${usd(Math.abs(s.position_usd))}</span><div style="font-size:12px;color:var(--mut)">${s.open_trade ? s.open_trade.label + ' · ' : ''}@ ${usd(s.avg_price, 1)}${s.sl ? ' · SL ' + s.sl + ' · TP ' + s.tp : ''}</div>` : 'flat';
+  $('kPos').innerHTML = s.position_usd ? `<span class="${s.position_usd > 0 ? 'up' : 'dn'}">${s.position_usd > 0 ? 'LONG' : 'SHORT'} ${usd(Math.abs(s.position_usd))}</span><div style="font-size:12px;color:var(--mut)">${s.open_trade ? s.open_trade.label + ' · ' : ''}@ ${usd(s.avg_price, 1)}${s.mode === 'testnet' ? ' (testnet-koers)' : ''}${s.sl ? ' · SL ' + s.sl + ' · TP ' + s.tp : ''}</div>` : 'flat';
   $('kInd').textContent = `${s.trend ?? '–'} · ${s.rsi ?? '–'} · ${s.atr ?? '–'}`;
   $('kTr').textContent = `${s.trades_today} / ${SETTINGS.risk.max_trades_day}`;
   $('err').style.display = s.error ? 'block' : 'none';
@@ -360,11 +364,17 @@ function applyChart(full) {
   }
 }
 
-async function drawChart() {
-  const d = await api('/api/chart');
+let CHTF = (() => { try { return localStorage.getItem('scalpr_chtf') || '5'; } catch { return '5'; } })();
+async function drawChart(reset) {
+  const d = await api('/api/chart?tf=' + CHTF);
   if (!d.candles) return;
-  const first = !CH;
-  if (first) initChart();
+  let first = !CH;
+  if (first) {
+    initChart();
+    $('chTf').innerHTML = Object.entries(TFLAB).filter(([k]) => k !== '10').map(([k, l]) => `<option value="${k}" ${k === CHTF ? 'selected' : ''}>${l}</option>`).join('');
+    $('chTf').onchange = () => { CHTF = $('chTf').value; try { localStorage.setItem('scalpr_chtf', CHTF); } catch {} LASTT = 0; drawChart(true); };
+  }
+  if (reset) first = true;
   if (first || !CDATA) buildToggles(d);
   CDATA = d;
   applyChart(first);
@@ -377,8 +387,8 @@ function renderStats(list) {
   const rows = [...list].sort((a, b) => ((b.virtueel || {}).pnl_pct || 0) - ((a.virtueel || {}).pnl_pct || 0));
   $('stats').innerHTML = '<thead><tr><th>Strategie</th><th>Modus</th><th>Virt. trades</th><th>Virt. winrate</th><th>Virt. PnL %</th><th title="Virtuele positie die nu openstaat (papier, $10.000 per strategie)">Open virtuele positie</th><th>Echte trades</th><th>Echte PnL</th><th>Echte PnL %</th></tr></thead><tbody>' +
     rows.map(x => { const v = x.virtueel || {trades: 0}, e = x.echt || {trades: 0}, m = SETTINGS.modes[x.id], o = (ST.virtual || {})[x.id];
-      return `<tr><td>${x.label}</td><td><span class="tag m-${m}" style="border:1px solid">${m}</span></td><td>${v.trades}</td><td>${v.trades ? v.winrate + '%' : '–'}</td><td>${v.trades ? pct(v.pnl_pct) : '–'}</td>` +
-      `<td title="${o ? `Virtuele ${o.side === 'buy' ? 'long' : 'short'} sinds ${new Date(o.sinds).toLocaleString('nl-BE')}\nEntry ${o.entry} · SL ${o.sl} · TP ${o.tp}\nGrootte $${o.size} op een papieren rekening van $10.000` : ''}">${o ? `<span class="${o.side === 'buy' ? 'up' : 'dn'}">${o.side === 'buy' ? 'LONG' : 'SHORT'}</span> @ ${(+o.entry).toLocaleString('nl-BE')} · ${money(o.pnl_usd)} <span class="${o.pnl_pct >= 0 ? 'up' : 'dn'}" title="van de papieren rekening van $10.000">(${o.pnl_pct > 0 ? '+' : o.pnl_pct < 0 ? '−' : ''}${Math.abs(o.pnl_pct).toLocaleString('nl-BE')}%)</span>${o.r != null ? ` <span class="tag" title="winst/verlies uitgedrukt in het risico tot de stop">${o.r > 0 ? '+' : ''}${o.r}R</span>` : ''}` : '–'}</td><td>${e.trades}</td><td>${e.trades ? money(e.pnl_usd) : '–'}</td><td>${e.trades ? pct(e.pnl_pct) : '–'}</td></tr>`; }).join('') + '</tbody>';
+      return `<tr><td>${x.label}</td><td><span class="tag m-${m}" style="border:1px solid">${m} · ${TFLAB[SETTINGS.tf[x.id]]}</span></td><td>${v.trades}</td><td>${v.trades ? v.winrate + '%' : '–'}</td><td>${v.trades ? pct(v.pnl_pct) : '–'}</td>` +
+      `<td title="${o ? `Virtuele ${o.side === 'buy' ? 'long' : 'short'} sinds ${new Date(o.sinds).toLocaleString('nl-BE')}\nEntry ${o.entry} · SL ${o.sl} · TP ${o.tp}\nGrootte $${o.size} op een papieren rekening van $10.000\nTimeframe ${o.tf_min >= 60 ? o.tf_min / 60 + 'u' : o.tf_min + 'm'}` : ''}">${o ? `<span class="${o.side === 'buy' ? 'up' : 'dn'}">${o.side === 'buy' ? 'LONG' : 'SHORT'}</span> @ ${(+o.entry).toLocaleString('nl-BE')} · ${money(o.pnl_usd)} <span class="${o.pnl_pct >= 0 ? 'up' : 'dn'}" title="van de papieren rekening van $10.000">(${o.pnl_pct > 0 ? '+' : o.pnl_pct < 0 ? '−' : ''}${Math.abs(o.pnl_pct).toLocaleString('nl-BE')}%)</span>${o.r != null ? ` <span class="tag" title="winst/verlies uitgedrukt in het risico tot de stop">${o.r > 0 ? '+' : ''}${o.r}R</span>` : ''}` : '–'}</td><td>${e.trades}</td><td>${e.trades ? money(e.pnl_usd) : '–'}</td><td>${e.trades ? pct(e.pnl_pct) : '–'}</td></tr>`; }).join('') + '</tbody>';
 }
 
 // ---------- signaal-flash, titel, favicon ----------
@@ -491,7 +501,7 @@ async function loadSignals() {
   fresh.slice().reverse().forEach(r => flashSignal(r, lab(r.strategie)));
   const freshSet = new Set(fresh.map(r => r.tijd + r.strategie));
   setTimeout(() => document.querySelectorAll('[data-take]').forEach(b => b.onclick = () => takeOffer(b.dataset.take)), 0);
-  $('signals').innerHTML = t.map(r => `<tr class="${freshSet.has(r.tijd + r.strategie) ? 'newsig' : ''}"><td>${new Date(r.tijd).toLocaleString('nl-BE')}</td><td>${lab(r.strategie)}</td><td><span class="tag m-${r.modus}" style="border:1px solid">${r.modus}</span></td><td class="${r.side === 'buy' ? 'up' : 'dn'}">${r.side.toUpperCase()}</td><td>${r.prijs}</td><td>${r.sl}</td><td>${r.tp}</td><td>${(() => { const id = r.tijd + '|' + r.strategie;
+  $('signals').innerHTML = t.map(r => `<tr class="${freshSet.has(r.tijd + r.strategie) ? 'newsig' : ''}"><td>${new Date(r.tijd).toLocaleString('nl-BE')}</td><td>${lab(r.strategie)}</td><td><span class="tag m-${r.modus.split(' ')[0]}" style="border:1px solid">${r.modus}</span></td><td class="${r.side === 'buy' ? 'up' : 'dn'}">${r.side.toUpperCase()}</td><td>${r.prijs}</td><td>${r.sl}</td><td>${r.tp}</td><td>${(() => { const id = r.tijd + '|' + r.strategie;
     if ((ST.taken_offers || []).includes(id)) return '<b class="up">handmatig genomen</b>';
     if (r.actie.includes('handmatig') && offerById(id)) return `enkel signaal <button data-take="${id}" style="margin-left:6px;padding:3px 9px">…</button>`;
     return r.actie.replace(' – handmatig te nemen', ''); })()}</td></tr>`).join('') || '<tr><td colspan="8" style="color:var(--mut)">Nog geen signalen – die komen enkel bij het sluiten van een 5m-candle</td></tr>';
@@ -611,8 +621,9 @@ $('bPanic').onclick = async () => {
 };
 $('stratSel').onchange = () => { SEL = $('stratSel').value; buildStrat(); };
 $('bSave').onclick = async () => {
-  const modes = {}; document.querySelectorAll('[data-mode]').forEach(e => modes[e.dataset.mode] = e.value);
-  const body = {risk: {}, modes, params: {[SEL]: {}}};
+  const modes = {}, tf = {}; document.querySelectorAll('[data-mode]').forEach(e => modes[e.dataset.mode] = e.value);
+  document.querySelectorAll('[data-tf]').forEach(e => tf[e.dataset.tf] = e.value);
+  const body = {risk: {}, modes, tf, params: {[SEL]: {}}};
   document.querySelectorAll('[data-g="risk"]').forEach(i => body.risk[i.dataset.k] = Number(i.value));
   document.querySelectorAll('[data-p]').forEach(i => body.params[SEL][i.dataset.p] = Number(i.value));
   try {

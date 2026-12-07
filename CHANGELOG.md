@@ -1,5 +1,13 @@
 # Changelog
 
+## 1.9.0
+- Timeframe per strategie (1m – 1d): elke strategie zoekt signalen en handelt op haar eigen timeframe;
+  de engine kijkt elke minuut welke candles gesloten zijn. Tijdstop telt in candles van die timeframe.
+- Grafiek: timeframe kiezen (1m – 1d).
+- FIX: marktdata (signalen, virtuele posities, grafiek) komt altijd van Deribit mainnet. Op testnet
+  werden tot nu de afwijkende testnet-koersen gebruikt (bv. instap @ 47.167 terwijl BTC ~85k stond).
+- Testnet-orders: stop/target als %-afstand t.o.v. de testnet-fill; de grafiek toont de mainnet-referentie.
+
 ## 1.8.0
 - Signaal van een strategie op "signaal" handmatig nemen: knop "Trade toch nemen" in de flash-balk
   en in de signalenlijst, met aftelling. Kan enkel als er geen echte positie openstaat, binnen
