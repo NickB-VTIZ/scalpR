@@ -40,6 +40,7 @@ HARD_MAX_RISK = float(os.getenv("HARD_MAX_RISK_PCT", "2"))
 HARD_MAX_LEV = float(os.getenv("HARD_MAX_LEVERAGE", "5"))
 HARD_MAX_POS = float(os.getenv("HARD_MAX_POSITION_USD", "10000"))
 TICK_SECONDS = 15
+OFFER_MINUTES = float(os.getenv("OFFER_MINUTES", "5"))  # zo lang kan je een signaal handmatig nemen
 VIRTUAL_EQUITY = 10_000.0
 FEE = 0.0005  # aangenomen taker-fee voor papier/virtueel, per kant
 
@@ -195,6 +196,7 @@ class Engine:
         self.paper = self.state.get("paper")  # dry-mode echte (papieren) positie
         self.paper_eq = float(self.state.get("paper_eq", 10_000.0))
         self.virtual = self.state.get("virtual", {})  # sid -> positie
+        self.offers = self.state.get("offers", {})    # id -> signaal dat je handmatig kan nemen
         self.candles, self.ind = [], None
 
     # ---------- persistente status ----------
@@ -206,6 +208,7 @@ class Engine:
 
     def _save_state(self):
         self.state["virtual"] = self.virtual
+        self.state["offers"] = self.offers
         tmp = STATE_FILE + ".tmp"
         json.dump(self.state, open(tmp, "w"), indent=2)
         os.replace(tmp, STATE_FILE)
@@ -431,8 +434,8 @@ class Engine:
         self.state.update(paper_eq=self.paper_eq, paper=None, open_trade=None)
         self._save_state()
 
-    def _enter_real(self, sid, s, price, eq, candle_t):
-        r, label = self.settings["risk"], strategies.STRATEGIES[sid]["label"]
+    def _enter_real(self, sid, s, price, eq, candle_t, manual=False):
+        r, label = self.settings["risk"], strategies.STRATEGIES[sid]["label"] + (" (handmatig)" if manual else "")
         stop_pct = abs(price - s["sl"]) / price
         usd = min(eq * r["risk_pct"] / 100 / stop_pct, eq * r["max_leverage"], r["max_position_usd"])
         amount = int(usd // 10 * 10)
@@ -524,6 +527,56 @@ class Engine:
                         "sinds": datetime.fromtimestamp(v["entry_time"], tz=timezone.utc).isoformat()}
         self.st["virtual"] = out
 
+    # ---------- handmatig een signaal nemen ----------
+    def _offer_problem(self, o, price):
+        if time.time() > o["expires"]:
+            return "verlopen"
+        if self.st["position_usd"] or self.state.get("open_trade"):
+            return "er staat al een positie open"
+        if self.st["halted_today"]:
+            return "dagelijkse verliesgrens bereikt"
+        if self.st["trades_today"] >= self.settings["risk"]["max_trades_day"]:
+            return "max. trades vandaag bereikt"
+        if price is None:
+            return "geen actuele prijs"
+        long = o["side"] == "buy"
+        if (price <= o["sl"] or price >= o["tp"]) if long else (price >= o["sl"] or price <= o["tp"]):
+            return "koers staat al voorbij de stop of het target"
+        # niet meer instappen als al meer dan de helft van de weg naar het target afgelegd is
+        if abs(price - o["price"]) > 0.5 * abs(o["tp"] - o["price"]) and ((price > o["price"]) == long):
+            return "koers is al te ver richting target gelopen"
+        return None
+
+    def offers_view(self):
+        price = self.st["price"]
+        return [{**o, "probleem": self._offer_problem(o, price), "seconden": max(0, int(o["expires"] - time.time()))}
+                for o in sorted(self.offers.values(), key=lambda x: x["tijd"], reverse=True)]
+
+    def take_offer(self, oid):
+        with self.cycle:
+            o = self.offers.get(oid)
+            if not o:
+                raise RuntimeError("signaal niet (meer) beschikbaar")
+            self.refresh_market()
+            eq, size = self.refresh_account()
+            price = self.st["price"]
+            prob = self._offer_problem(o, price)
+            if prob:
+                raise RuntimeError(prob)
+            s = {"side": o["side"], "sl": o["sl"], "tp": o["tp"]}
+            err = self._enter_real(o["strategy"], s, price, eq, self.candles[-1]["t"], manual=True)
+            if err:
+                raise RuntimeError(err)
+            self.offers.pop(oid, None)
+            self.refresh_account()
+            o["genomen"] = now_iso()
+            self.state.setdefault("taken_offers", []).append(oid)
+            self.state["taken_offers"] = self.state["taken_offers"][-200:]
+            self._save_state()
+            self.st["last_result"] = f"handmatig genomen: {o['label']} {o['side'].upper()} @ {price:.1f}"
+            log.info(f"Signaal handmatig genomen: {o['label']} {o['side']} @ {price:.1f} (signaal @ {o['price']:.1f})")
+            return {"ok": True, "prijs": price}
+
     # ---------- monitor-tick (elke 15 s, ook als de bot gepauzeerd is) ----------
     def tick(self):
         with self.cycle:
@@ -555,7 +608,9 @@ class Engine:
                     s = None
                 if s:
                     forming.append({"id": sid, "label": st["label"], "side": s["side"]})
-        self.st.update(forming=forming, last_tick=now_iso())
+        self.offers = {k: v for k, v in self.offers.items() if v["expires"] > time.time() - 3600}
+        self.st.update(forming=forming, last_tick=now_iso(), offers=self.offers_view(),
+                       taken_offers=self.state.get("taken_offers", [])[-50:])
 
     # ---------- candle-close: signalen bevestigen ----------
     def step(self, first=False):
@@ -608,6 +663,9 @@ class Engine:
             # echte positie: één tegelijk, enkel voor strategieën op 'handelen'
             if mode != "handelen":
                 actie = "enkel signaal"
+                if not (size or self.state.get("open_trade")) and not self.st["halted_today"] \
+                        and self.st["trades_today"] < r["max_trades_day"]:
+                    actie = "enkel signaal – handmatig te nemen"
             elif size or self.state.get("open_trade"):
                 actie = "niet gehandeld: er staat al een positie open"
             elif self.st["halted_today"]:
@@ -622,12 +680,19 @@ class Engine:
             row = {"tijd": now_iso(), "strategie": sid, "modus": mode, "side": s["side"],
                    "prijs": round(price, 1), "sl": round_tick(s["sl"]), "tp": round_tick(s["tp"]), "actie": actie}
             _append(SIGNALS_FILE, SIGNAL_FIELDS, row)
+            if actie.endswith("handmatig te nemen"):
+                oid = f"{row['tijd']}|{sid}"
+                self.offers[oid] = {"id": oid, "strategy": sid, "label": st["label"], "side": s["side"],
+                                    "sl": s["sl"], "tp": s["tp"], "price": price, "candle": closed[-1]["t"] + 300_000,
+                                    "expires": time.time() + OFFER_MINUTES * 60, "tijd": row["tijd"]}
             self.st["last_signal"] = {**row, "label": st["label"]}
             results.append(f"{st['label']}: {s['side'].upper()} ({actie})")
             log.info(f"SIGNAAL {st['label']}: {s['side']} @ {price:.1f} – {actie}")
             if actie != "gehandeld":  # gehandelde entries krijgen al een eigen melding
+                extra = (f" – open scalpR binnen {OFFER_MINUTES:g} min om de trade te nemen"
+                         if actie.endswith("handmatig te nemen") else "")
                 notify.send(f"scalpR signaal – {st['label']}: {s['side'].upper()} @ {price:.1f} "
-                            f"(SL {s['sl']:.1f}, TP {s['tp']:.1f}) – {actie}")
+                            f"(SL {s['sl']:.1f}, TP {s['tp']:.1f}) – {actie}{extra}")
         self._save_state()
         if results:
             self.st["last_result"] = " · ".join(results)

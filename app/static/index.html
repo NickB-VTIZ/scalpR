@@ -26,6 +26,7 @@ header h1{font-size:17px;margin:0}
 button:disabled{opacity:.4;cursor:not-allowed}
 .sigbar{display:none;position:sticky;top:0;z-index:8;padding:12px 20px;font-weight:700;font-size:15px;cursor:pointer;align-items:center;gap:14px;color:#fff}
 .sigbar.buy{background:#1a7f37;animation:flashg 1s ease-in-out 6}.sigbar.sell{background:#b62324;animation:flashr 1s ease-in-out 6}
+.sigbar .take{background:#fff;color:#111;border:0;font-weight:700;padding:7px 14px;border-radius:8px;cursor:pointer}.sigbar .take:disabled{opacity:.5}
 .sigbar small{font-weight:400;opacity:.85}.sigbar .x{margin-left:auto;font-weight:400;opacity:.8}
 @keyframes flashg{50%{background:#3fb950;box-shadow:0 0 30px #3fb950}}@keyframes flashr{50%{background:#f85149;box-shadow:0 0 30px #f85149}}
 tr.newsig td{animation:rowflash 1.2s ease-in-out 5}@keyframes rowflash{50%{background:rgba(247,147,26,.35)}}
@@ -256,7 +257,7 @@ function buildForm(el, obj, group) {
 async function loadStatus() {
   const j = await api('/api/status');
   CSRF = j.csrf; LIMITS = j.limits;
-  const s = j.status; ST = s; CLOCK = j.server_time - Date.now();
+  const s = j.status; ST = s; ST._at = Date.now(); CLOCK = j.server_time - Date.now();
   $('bStart').disabled = s.running; $('bStop').disabled = !s.running;
   if (!SETTINGS) {
     SETTINGS = j.settings; STRATS = j.strategies; SEL = STRATS[0].id; buildModes();
@@ -405,8 +406,14 @@ function flashSignal(r, label) {
   const side = r.side === 'buy' ? 'LONG' : 'SHORT', txt = `${label}: ${side} @ ${(+r.prijs).toLocaleString('nl-BE')}`;
   const bar = $('sigbar');
   bar.className = 'sigbar ' + r.side; bar.style.display = 'flex';
-  bar.innerHTML = `<span style="font-size:22px">${r.side === 'buy' ? '▲' : '▼'}</span><span>NIEUW SIGNAAL · ${txt} <small>· SL ${r.sl} · TP ${r.tp} · ${r.actie}</small></span><span class="x">${new Date(r.tijd).toLocaleTimeString('nl-BE')} ✕</span>`;
-  bar.onclick = () => { bar.style.display = 'none'; };
+  const oid = r.tijd + '|' + r.strategie;
+  bar.dataset.offer = r.actie.includes('handmatig') ? oid : '';
+  bar.innerHTML = `<span style="font-size:22px">${r.side === 'buy' ? '▲' : '▼'}</span><span>NIEUW SIGNAAL · ${txt} <small>· SL ${r.sl} · TP ${r.tp} · ${r.actie}</small></span>` +
+    (bar.dataset.offer ? `<button class="take" id="sigTake">✅ Trade toch nemen <span id="sigCd"></span></button>` : '') +
+    `<span class="x">${new Date(r.tijd).toLocaleTimeString('nl-BE')} ✕</span>`;
+  bar.onclick = e => { if (e.target.closest('.take')) return; bar.style.display = 'none'; };
+  if (bar.dataset.offer) $('sigTake').onclick = () => takeOffer(oid);
+  updateOfferUi();
   void bar.offsetWidth;
   clearTimeout(bar._t); bar._t = setTimeout(() => bar.style.display = 'none', 5 * 60 * 1000);
   FLASHUNTIL = Date.now() + 60 * 1000; TITLEFLASH = `${r.side === 'buy' ? '🟢' : '🔴'} ${side} ${label}`;
@@ -443,6 +450,39 @@ function updateTitle() {
 }
 setInterval(updateTitle, 1000);
 
+// ---------- signaal handmatig nemen ----------
+const offerById = id => ((ST && ST.offers) || []).find(o => o.id === id);
+function offerLabel(o) {
+  if (!o) return null;
+  if (o.probleem) return o.probleem;
+  const left = Math.max(0, o.seconden - Math.floor((Date.now() - (ST._at || Date.now())) / 1000));
+  return left ? `${Math.floor(left / 60)}:${String(left % 60).padStart(2, '0')}` : 'verlopen';
+}
+function updateOfferUi() {
+  const bar = $('sigbar'), btn = $('sigTake');
+  if (btn && bar.dataset.offer) {
+    const o = offerById(bar.dataset.offer), l = offerLabel(o);
+    const ok = o && !o.probleem && l !== 'verlopen';
+    btn.disabled = !ok; $('sigCd').textContent = ok ? `(nog ${l})` : `– ${l || 'niet meer mogelijk'}`;
+  }
+  document.querySelectorAll('[data-take]').forEach(b => {
+    const o = offerById(b.dataset.take), l = offerLabel(o), ok = o && !o.probleem && l !== 'verlopen';
+    b.disabled = !ok; b.textContent = ok ? `✅ Neem trade (${l})` : (l || 'verlopen');
+  });
+}
+setInterval(updateOfferUi, 1000);
+async function takeOffer(id) {
+  const o = offerById(id); if (!o) return toast('Signaal niet meer beschikbaar', true);
+  const r = SETTINGS.risk, live = ST.mode === 'live';
+  const msg = `${live ? '⚠️ ECHT GELD (mainnet)\n\n' : ST.mode === 'testnet' ? 'Testnet (nepgeld)\n\n' : 'Papier (dry)\n\n'}` +
+    `${o.label}: ${o.side === 'buy' ? 'LONG' : 'SHORT'} tegen de huidige marktprijs (~${Math.round(ST.price).toLocaleString('nl-BE')})\n` +
+    `Stop ${Math.round(o.sl).toLocaleString('nl-BE')} · Target ${Math.round(o.tp).toLocaleString('nl-BE')}\n` +
+    `Risico ${r.risk_pct}% van je equity (max. ${r.max_leverage}× hefboom, max. $${r.max_position_usd})\n\nTrade nemen?`;
+  if (!confirm(msg)) return;
+  try { const j = await post('/api/offers/take', {id}); toast(`✅ Trade genomen @ ${Math.round(j.prijs).toLocaleString('nl-BE')}`); $('sigbar').style.display = 'none'; tick(); }
+  catch (e) { toast('Niet genomen: ' + e.message, true); }
+}
+
 async function loadSignals() {
   const t = await api('/api/signals'), lab = id => (STRATS.find(x => x.id === id) || {}).label || id;
   const newest = t[0] ? t[0].tijd : '';
@@ -450,7 +490,11 @@ async function loadSignals() {
   LASTSIG = newest || LASTSIG || '';
   fresh.slice().reverse().forEach(r => flashSignal(r, lab(r.strategie)));
   const freshSet = new Set(fresh.map(r => r.tijd + r.strategie));
-  $('signals').innerHTML = t.map(r => `<tr class="${freshSet.has(r.tijd + r.strategie) ? 'newsig' : ''}"><td>${new Date(r.tijd).toLocaleString('nl-BE')}</td><td>${lab(r.strategie)}</td><td><span class="tag m-${r.modus}" style="border:1px solid">${r.modus}</span></td><td class="${r.side === 'buy' ? 'up' : 'dn'}">${r.side.toUpperCase()}</td><td>${r.prijs}</td><td>${r.sl}</td><td>${r.tp}</td><td>${r.actie}</td></tr>`).join('') || '<tr><td colspan="8" style="color:var(--mut)">Nog geen signalen – die komen enkel bij het sluiten van een 5m-candle</td></tr>';
+  setTimeout(() => document.querySelectorAll('[data-take]').forEach(b => b.onclick = () => takeOffer(b.dataset.take)), 0);
+  $('signals').innerHTML = t.map(r => `<tr class="${freshSet.has(r.tijd + r.strategie) ? 'newsig' : ''}"><td>${new Date(r.tijd).toLocaleString('nl-BE')}</td><td>${lab(r.strategie)}</td><td><span class="tag m-${r.modus}" style="border:1px solid">${r.modus}</span></td><td class="${r.side === 'buy' ? 'up' : 'dn'}">${r.side.toUpperCase()}</td><td>${r.prijs}</td><td>${r.sl}</td><td>${r.tp}</td><td>${(() => { const id = r.tijd + '|' + r.strategie;
+    if ((ST.taken_offers || []).includes(id)) return '<b class="up">handmatig genomen</b>';
+    if (r.actie.includes('handmatig') && offerById(id)) return `enkel signaal <button data-take="${id}" style="margin-left:6px;padding:3px 9px">…</button>`;
+    return r.actie.replace(' – handmatig te nemen', ''); })()}</td></tr>`).join('') || '<tr><td colspan="8" style="color:var(--mut)">Nog geen signalen – die komen enkel bij het sluiten van een 5m-candle</td></tr>';
 }
 
 // ---------- backtest ----------

@@ -133,7 +133,7 @@ def test_virtual_per_strategy_and_signals():
     stats = {x["id"]: x for x in engine.strategy_stats(server.engine.state["baseline_usd"])}
     sigs = engine.read_signals()
     assert sigs, "er moeten signalen gelogd zijn"
-    assert any(x["actie"] == "enkel signaal" for x in sigs)
+    assert any(x["actie"].startswith("enkel signaal") for x in sigs)
     assert stats["trend_pullback"]["echt"]["trades"] >= 1
     virt_trades = sum((x["virtueel"] or {}).get("trades", 0) for x in stats.values())
     assert virt_trades >= 2
@@ -296,3 +296,31 @@ def test_virtual_safety_close_beyond_sl():
                            "entry_time": time.time(), "entry_candle": C[-1]["t"] + 10**9}
     e.tick()
     assert "ny_orb" not in e.virtual
+
+
+def test_manual_take_offer(monkeypatch):
+    import strategies
+    e = server.engine
+    deribit.Deribit.candles = lambda self, *a, **k: C
+    e.reset_pnl()
+    e.offers = {}
+    e.save_settings({"modes": {k: "uit" for k in strategies.STRATEGIES} | {"mrc": "signaal"}})
+    monkeypatch.setitem(strategies.STRATEGIES["mrc"], "signal",
+                        lambda c, i, n, p: {"side": "buy", "sl": c[-1]["c"] * 0.99, "tp": c[-1]["c"] * 1.02})
+    e.st["trades_today"] = 0; e.st["halted_today"] = False
+    e.step()
+    assert not e.paper, "signaal-modus mag niet zelf handelen"
+    cl, csrf = login()
+    offers = cl.get("/api/status").get_json()["status"]["offers"]
+    assert len(offers) == 1 and offers[0]["probleem"] is None
+    oid = offers[0]["id"]
+    r = cl.post("/api/offers/take", json={"id": oid}, headers={"X-CSRF": csrf})
+    assert r.status_code == 200, r.get_json()
+    assert e.paper and e.state["open_trade"]["label"].endswith("(handmatig)")
+    assert oid in cl.get("/api/status").get_json()["status"]["taken_offers"]
+    # tweede keer kan niet meer
+    assert cl.post("/api/offers/take", json={"id": oid}, headers={"X-CSRF": csrf}).status_code == 400
+    # nieuw signaal terwijl positie open: geen aanbod
+    e.step()
+    assert all(o["probleem"] for o in e.offers_view()) or not e.offers
+    e.flatten("test")

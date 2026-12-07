@@ -99,6 +99,8 @@ def logout():
 @app.get("/api/status")
 @auth
 def status():
+    engine.st["offers"] = engine.offers_view()
+    engine.st["taken_offers"] = engine.state.get("taken_offers", [])[-50:]
     return jsonify(status=engine.st, settings=engine.settings, csrf=session["csrf"],
                    strategies=strategies.describe(),
                    stats=strategy_stats(engine.state.get("baseline_usd")),
@@ -154,6 +156,15 @@ def panic():
         return jsonify(ok=True)
     except Exception as e:
         return jsonify(error=str(e)), 500
+
+
+@app.post("/api/offers/take")
+@auth
+def take_offer():
+    try:
+        return jsonify(engine.take_offer(str(request.get_json(force=True).get("id"))))
+    except Exception as e:
+        return jsonify(error=str(e)), 400
 
 
 @app.post("/api/reset-pnl")

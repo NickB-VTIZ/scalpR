@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.8.0
+- Signaal van een strategie op "signaal" handmatig nemen: knop "Trade toch nemen" in de flash-balk
+  en in de signalenlijst, met aftelling. Kan enkel als er geen echte positie openstaat, binnen
+  OFFER_MINUTES (standaard 5 min), als de koers nog tussen stop en target staat en nog niet meer dan
+  de helft richting target liep. Bevestiging met modus, stop, target en risico. Daily limits blijven gelden.
+
 ## 1.7.2
 - Open virtuele positie toont naast het bedrag ook het % van de papieren rekening.
 
