@@ -1,0 +1,12 @@
+{
+  "id": "scalpr",
+  "name": "scalpR",
+  "description": "BTC 5m-scalper voor Deribit met webinterface",
+  "icon": "₿",
+  "path": "/volume1/docker/scalpR",
+  "repo": "https://github.com/NickB-VTIZ/scalpR.git",
+  "containers": [
+    { "name": "scalpr", "label": "App" }
+  ],
+  "url": "http://10.18.0.1:3020"
+}

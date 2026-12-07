@@ -1,0 +1,114 @@
+"""Minimale Deribit REST-client (API v2, JSON-RPC over HTTP GET).
+
+Enkel de calls die de bot nodig heeft. Standaard op TESTNET.
+"""
+import time
+import requests
+
+TESTNET = "https://test.deribit.com/api/v2"
+MAINNET = "https://www.deribit.com/api/v2"
+
+
+class DeribitError(Exception):
+    pass
+
+
+class Deribit:
+    def __init__(self, client_id=None, client_secret=None, testnet=True, timeout=10):
+        self.base = TESTNET if testnet else MAINNET
+        self.client_id = client_id
+        self.client_secret = client_secret
+        self.timeout = timeout
+        self.session = requests.Session()
+        self._token = None
+        self._token_exp = 0
+
+    # ---------- intern ----------
+    def _auth(self):
+        if self._token and time.time() < self._token_exp - 60:
+            return
+        if not (self.client_id and self.client_secret):
+            raise DeribitError("Geen API-sleutels ingesteld")
+        res = self._call("public/auth", {
+            "grant_type": "client_credentials",
+            "client_id": self.client_id,
+            "client_secret": self.client_secret,
+        }, private=False)
+        self._token = res["access_token"]
+        self._token_exp = time.time() + res["expires_in"]
+
+    def _call(self, method, params=None, private=False, retries=3):
+        params = {k: (str(v).lower() if isinstance(v, bool) else v)
+                  for k, v in (params or {}).items()}
+        headers = {}
+        if private:
+            self._auth()
+            headers["Authorization"] = f"Bearer {self._token}"
+        last = None
+        for attempt in range(retries):
+            try:
+                r = self.session.get(f"{self.base}/{method}", params=params,
+                                     headers=headers, timeout=self.timeout)
+                data = r.json()
+                if "error" in data:
+                    raise DeribitError(f"{method}: {data['error']}")
+                return data["result"]
+            except (requests.RequestException, ValueError) as e:
+                last = e
+                time.sleep(1.5 * (attempt + 1))
+        raise DeribitError(f"{method}: netwerkfout na {retries} pogingen: {last}")
+
+    # ---------- publiek ----------
+    def candles(self, instrument, resolution="5", start_ms=None, end_ms=None):
+        end_ms = end_ms or int(time.time() * 1000)
+        start_ms = start_ms or end_ms - 300 * 5 * 60 * 1000
+        r = self._call("public/get_tradingview_chart_data", {
+            "instrument_name": instrument, "resolution": resolution,
+            "start_timestamp": start_ms, "end_timestamp": end_ms,
+        })
+        return [
+            {"t": t, "o": o, "h": h, "l": l, "c": c, "v": v}
+            for t, o, h, l, c, v in zip(r["ticks"], r["open"], r["high"],
+                                        r["low"], r["close"], r["volume"])
+        ]
+
+    def ticker(self, instrument):
+        return self._call("public/ticker", {"instrument_name": instrument})
+
+    # ---------- privé ----------
+    def equity_btc(self, currency="BTC"):
+        return self._call("private/get_account_summary",
+                          {"currency": currency}, private=True)["equity"]
+
+    def position(self, instrument):
+        """Positiegrootte in USD: + long, - short, 0 flat."""
+        p = self._call("private/get_position",
+                       {"instrument_name": instrument}, private=True)
+        return p["size"], p.get("average_price") or 0.0
+
+    def open_orders(self, instrument):
+        return self._call("private/get_open_orders_by_instrument",
+                          {"instrument_name": instrument}, private=True)
+
+    def cancel_all(self, instrument):
+        return self._call("private/cancel_all_by_instrument",
+                          {"instrument_name": instrument}, private=True)
+
+    def market(self, side, instrument, amount, label="scalper", reduce_only=False):
+        return self._call(f"private/{side}", {
+            "instrument_name": instrument, "amount": amount, "type": "market",
+            "label": label, "reduce_only": reduce_only,
+        }, private=True)
+
+    def stop_market(self, side, instrument, amount, trigger_price, label="scalper-sl"):
+        return self._call(f"private/{side}", {
+            "instrument_name": instrument, "amount": amount, "type": "stop_market",
+            "trigger_price": trigger_price, "trigger": "last_price",
+            "reduce_only": True, "label": label,
+        }, private=True)
+
+    def limit(self, side, instrument, amount, price, reduce_only=True, label="scalper-tp"):
+        return self._call(f"private/{side}", {
+            "instrument_name": instrument, "amount": amount, "type": "limit",
+            "price": price, "reduce_only": reduce_only, "label": label,
+        }, private=True)

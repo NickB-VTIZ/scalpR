@@ -1,0 +1,20 @@
+# scalpR — BTC-scalper, Deribit BTC-PERPETUAL, 5m.
+# Versie wordt gekozen via APP_VERSION (beheerd door het app-dashboard).
+# Zonder GHCR-toegang: `docker compose build app` bouwt lokaal uit de broncode.
+services:
+  app:
+    image: ghcr.io/nickb-vtiz/scalpr:${APP_VERSION:-latest}
+    build: .
+    container_name: scalpr
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      TZ: Europe/Brussels
+    volumes:
+      - ./data:/data
+    ports:
+      - "${APP_PORT:-3020}:8088"
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }

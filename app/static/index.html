@@ -1,0 +1,233 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>scalpR</title>
+<style>
+:root{--bg:#0e1116;--card:#161b22;--line:#262c36;--txt:#e6e8eb;--mut:#8b949e;--up:#3fb950;--dn:#f85149;--acc:#f7931a}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:14px system-ui,sans-serif}
+header{display:flex;align-items:center;gap:12px;padding:14px 20px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+header h1{font-size:17px;margin:0}
+.badge{padding:3px 9px;border-radius:99px;font-size:12px;font-weight:600}
+.dry{background:#30363d}.testnet{background:#1f6feb}.live{background:var(--dn)}
+.run{background:#238636}.pause{background:#6e7681}
+.sp{flex:1}
+button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:#21262d;color:var(--txt);cursor:pointer}
+button:hover{border-color:var(--mut)}
+.go{background:#238636;border-color:#238636}.panic{background:var(--dn);border-color:var(--dn);font-weight:700}
+main{padding:20px;display:grid;gap:16px;grid-template-columns:repeat(12,1fr);max-width:1400px;margin:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
+.card h2{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);margin:0 0 12px}
+.kpis{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
+.kpi .l{color:var(--mut);font-size:12px}.kpi .v{font-size:22px;font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums}
+.chart{grid-column:span 8}.side{grid-column:span 4}
+.full{grid-column:1/-1}.half{grid-column:span 6}
+@media(max-width:900px){.chart,.side,.half{grid-column:1/-1}}
+canvas{width:100%;height:340px;display:block}
+.up{color:var(--up)}.dn{color:var(--dn)}
+.form{display:grid;grid-template-columns:1fr 110px;gap:8px 10px;align-items:center}
+.form input{background:var(--bg);border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:6px 8px;font:inherit;width:100%}
+.form small{grid-column:1/-1;color:var(--mut);margin-top:-4px}
+details summary{cursor:pointer;color:var(--mut);margin:12px 0 8px}
+table{width:100%;border-collapse:collapse;font-variant-numeric:tabular-nums;font-size:13px}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:left;white-space:nowrap}
+th{color:var(--mut);font-weight:500}
+.tw{overflow:auto;max-height:320px}
+pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color:#c9d1d9;white-space:pre-wrap}
+.err{background:#3d1d20;border:1px solid var(--dn);color:#ffb4ae;padding:10px 14px;border-radius:8px;grid-column:1/-1;display:none}
+.warn{color:var(--mut);font-size:12px;margin-top:10px}
+.bt{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:12px}
+.bt div{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:12px;line-height:1.6}
+.bt b{display:block;font-size:13px;margin-bottom:4px}
+.row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
+.row input{width:80px;background:var(--bg);border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:6px}
+</style>
+</head>
+<body>
+<header>
+  <h1>₿ scalpR</h1>
+  <span id="mode" class="badge dry">–</span>
+  <span id="run" class="badge pause">–</span>
+  <span class="sp"></span>
+  <button class="go" id="bStart">▶ Start</button>
+  <button id="bStop">⏸ Pauze</button>
+  <button class="panic" id="bPanic">■ NOODSTOP</button>
+  <form method="post" action="/logout" style="margin:0"><button>Uitloggen</button></form>
+</header>
+<main>
+  <div class="err" id="err"></div>
+  <section class="kpis">
+    <div class="card kpi"><div class="l">Prijs BTC-PERP</div><div class="v" id="kPrice">–</div></div>
+    <div class="card kpi"><div class="l">Equity</div><div class="v" id="kEq">–</div></div>
+    <div class="card kpi"><div class="l">PnL vandaag</div><div class="v" id="kPnl">–</div></div>
+    <div class="card kpi"><div class="l">Positie</div><div class="v" id="kPos">–</div></div>
+    <div class="card kpi"><div class="l">Trend · RSI · ATR</div><div class="v" id="kInd" style="font-size:17px">–</div></div>
+    <div class="card kpi"><div class="l">Trades vandaag</div><div class="v" id="kTr">–</div></div>
+  </section>
+
+  <section class="card chart">
+    <h2>5m-grafiek <span style="text-transform:none;letter-spacing:0">· <span style="color:#58a6ff">EMA21</span> · <span style="color:#d29922">EMA50</span> · <span style="color:#a371f7">EMA200</span></span></h2>
+    <canvas id="cv"></canvas>
+  </section>
+
+  <section class="card side">
+    <h2>Risico</h2>
+    <div class="form" id="riskForm"></div>
+    <details><summary>Strategieparameters</summary><div class="form" id="stratForm"></div></details>
+    <button class="go" id="bSave" style="margin-top:12px;width:100%">Opslaan</button>
+    <div class="warn">Wijzigingen gelden vanaf de volgende candle. De modus (dry/testnet/live) kan enkel in de container-instellingen worden gewijzigd.</div>
+  </section>
+
+  <section class="card full">
+    <h2>Backtest (Deribit-data, huidige instellingen)</h2>
+    <div class="row">Dagen <input id="btDays" type="number" value="60" min="7" max="365">
+      Taker % <input id="btTaker" type="number" value="0.05" step="0.005">
+      Maker % <input id="btMaker" type="number" value="0" step="0.005">
+      <button id="bBt">Start backtest</button><span id="btStatus" style="color:var(--mut)"></span></div>
+    <div class="bt" id="btRes"></div>
+  </section>
+
+  <section class="card half">
+    <h2>Trades</h2>
+    <div class="tw"><table><thead><tr><th>Tijd</th><th>Actie</th><th>Kant</th><th>USD</th><th>Prijs</th><th>SL</th><th>TP</th><th>Reden</th><th>PnL</th></tr></thead><tbody id="trades"></tbody></table></div>
+  </section>
+  <section class="card half">
+    <h2>Log</h2>
+    <pre id="logs"></pre>
+  </section>
+</main>
+<script>
+let CSRF = '', SETTINGS = null, LIMITS = {};
+const $ = id => document.getElementById(id);
+const usd = (v, d = 0) => v == null ? '–' : '$' + Number(v).toLocaleString('nl-BE', {minimumFractionDigits: d, maximumFractionDigits: d});
+const LABELS = {
+  risk_pct: ['Risico per trade (%)', 'Verlies bij stop als % van equity'],
+  max_leverage: ['Max hefboom', ''], daily_loss_pct: ['Dagelijkse verliesgrens (%)', 'Daarna geen trades meer tot middernacht UTC'],
+  max_trades_day: ['Max trades per dag', ''], max_position_usd: ['Max positie (USD)', ''],
+  ema_fast: ['EMA snel'], ema_slow: ['EMA traag'], ema_trend: ['EMA trend'], rsi_len: ['RSI-lengte'],
+  rsi_long: ['RSI long-drempel'], rsi_short: ['RSI short-drempel'], atr_len: ['ATR-lengte'],
+  sl_atr: ['Stop (× ATR)'], tp_atr: ['Target (× ATR)'], min_atr_pct: ['Min. ATR (% prijs)'], max_bars: ['Tijdstop (candles)'],
+};
+
+async function api(path, opts = {}) {
+  const r = await fetch(path, {...opts, headers: {'Content-Type': 'application/json', 'X-CSRF': CSRF, ...(opts.headers || {})}});
+  if (r.status === 401) { location.reload(); throw new Error('uitgelogd'); }
+  const j = await r.json();
+  if (!r.ok) throw new Error(j.error || r.status);
+  return j;
+}
+const post = (p, body = {}) => api(p, {method: 'POST', body: JSON.stringify(body)});
+
+function buildForm(el, obj, group) {
+  el.innerHTML = '';
+  for (const k of Object.keys(LABELS).filter(k => k in obj)) { const v = obj[k];
+    const [label, hint] = LABELS[k] || [k];
+    const max = group === 'risk' && LIMITS[k] ? ` max="${LIMITS[k]}"` : '';
+    el.insertAdjacentHTML('beforeend', `<label for="f_${k}">${label}</label><input id="f_${k}" data-g="${group}" data-k="${k}" type="number" step="any" value="${v}"${max}>` + (hint ? `<small>${hint}${max ? ' · plafond ' + LIMITS[k] : ''}</small>` : ''));
+  }
+}
+
+async function loadStatus() {
+  const j = await api('/api/status');
+  CSRF = j.csrf; LIMITS = j.limits;
+  const s = j.status;
+  if (!SETTINGS) { SETTINGS = j.settings; buildForm($('riskForm'), SETTINGS.risk, 'risk'); buildForm($('stratForm'), SETTINGS.strategy, 'strategy'); }
+  $('mode').textContent = s.mode.toUpperCase() + (s.mode === 'dry' ? ' · papier' : s.mode === 'live' ? ' · ECHT GELD' : ' · nepgeld');
+  $('mode').className = 'badge ' + s.mode;
+  $('run').textContent = s.running ? (s.halted_today ? 'GESTOPT VANDAAG' : 'ACTIEF') : 'GEPAUZEERD';
+  $('run').className = 'badge ' + (s.running && !s.halted_today ? 'run' : 'pause');
+  $('kPrice').textContent = usd(s.price, 1);
+  $('kEq').textContent = usd(s.equity_usd, 2);
+  $('kPnl').textContent = (s.pnl_today_usd >= 0 ? '+' : '') + usd(s.pnl_today_usd, 2);
+  $('kPnl').className = 'v ' + (s.pnl_today_usd >= 0 ? 'up' : 'dn');
+  $('kPos').innerHTML = s.position_usd ? `<span class="${s.position_usd > 0 ? 'up' : 'dn'}">${s.position_usd > 0 ? 'LONG' : 'SHORT'} ${usd(Math.abs(s.position_usd))}</span><div style="font-size:12px;color:var(--mut)">@ ${usd(s.avg_price, 1)}${s.sl ? ' · SL ' + s.sl + ' · TP ' + s.tp : ''}</div>` : 'flat';
+  $('kInd').textContent = `${s.trend ?? '–'} · ${s.rsi ?? '–'} · ${s.atr ?? '–'}`;
+  $('kTr').textContent = `${s.trades_today} / ${SETTINGS.risk.max_trades_day}`;
+  $('err').style.display = s.error ? 'block' : 'none';
+  $('err').textContent = s.error ? '⚠ ' + s.error : '';
+}
+
+async function loadTrades() {
+  const t = await api('/api/trades');
+  $('trades').innerHTML = t.map(r => `<tr><td>${new Date(r.tijd).toLocaleString('nl-BE')}</td><td>${r.actie}</td><td class="${r.side === 'buy' ? 'up' : r.side === 'sell' ? 'dn' : ''}">${r.side}</td><td>${r.amount_usd}</td><td>${r.prijs}</td><td>${r.sl}</td><td>${r.tp}</td><td>${r.reden}</td><td class="${+r.pnl_usd > 0 ? 'up' : +r.pnl_usd < 0 ? 'dn' : ''}">${r.pnl_usd}</td></tr>`).join('') || '<tr><td colspan="9" style="color:var(--mut)">Nog geen trades</td></tr>';
+}
+
+async function loadLogs() {
+  const l = await api('/api/logs');
+  const el = $('logs'), atBottom = el.scrollTop + el.clientHeight >= el.scrollHeight - 20;
+  el.textContent = l.join('\n');
+  if (atBottom) el.scrollTop = el.scrollHeight;
+}
+
+async function drawChart() {
+  const d = await api('/api/chart');
+  if (!d.candles) return;
+  const cv = $('cv'), dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
+  cv.width = W * dpr; cv.height = H * dpr;
+  const g = cv.getContext('2d'); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
+  const C = d.candles, n = C.length, padR = 70;
+  const extra = [d.sl, d.tp, d.entry].filter(Boolean);
+  let lo = Math.min(...C.map(c => c.l), ...extra), hi = Math.max(...C.map(c => c.h), ...extra);
+  const m = (hi - lo) * 0.05; lo -= m; hi += m;
+  const y = v => H - 10 - (v - lo) / (hi - lo) * (H - 20), bw = (W - padR) / n, x = i => i * bw + bw / 2;
+  g.font = '11px system-ui'; g.fillStyle = '#8b949e'; g.strokeStyle = '#21262d';
+  for (let k = 0; k <= 5; k++) { const v = lo + (hi - lo) * k / 5; g.beginPath(); g.moveTo(0, y(v)); g.lineTo(W - padR, y(v)); g.stroke(); g.fillText(v.toFixed(0), W - padR + 6, y(v) + 4); }
+  C.forEach((c, i) => {
+    const col = c.c >= c.o ? '#3fb950' : '#f85149';
+    g.strokeStyle = g.fillStyle = col; g.beginPath(); g.moveTo(x(i), y(c.h)); g.lineTo(x(i), y(c.l)); g.stroke();
+    const top = y(Math.max(c.o, c.c)), h = Math.max(1, Math.abs(y(c.o) - y(c.c)));
+    g.globalAlpha = i === n - 1 ? 0.5 : 1; g.fillRect(x(i) - bw * 0.35, top, bw * 0.7, h); g.globalAlpha = 1;
+  });
+  [['ema_fast', '#58a6ff'], ['ema_slow', '#d29922'], ['ema_trend', '#a371f7']].forEach(([k, col]) => {
+    g.strokeStyle = col; g.lineWidth = 1.5; g.beginPath();
+    d[k].forEach((v, i) => i ? g.lineTo(x(i), y(v)) : g.moveTo(x(i), y(v))); g.stroke(); g.lineWidth = 1;
+  });
+  [[d.entry, '#e6e8eb', 'IN'], [d.sl, '#f85149', 'SL'], [d.tp, '#3fb950', 'TP']].forEach(([v, col, t]) => {
+    if (!v) return; g.setLineDash([5, 4]); g.strokeStyle = col; g.beginPath(); g.moveTo(0, y(v)); g.lineTo(W - padR, y(v)); g.stroke(); g.setLineDash([]);
+    g.fillStyle = col; g.fillText(`${t} ${v}`, W - padR + 6, y(v) - 4);
+  });
+  const last = C[n - 1].c; g.fillStyle = '#f7931a'; g.fillRect(W - padR + 2, y(last) - 8, padR - 4, 16); g.fillStyle = '#111'; g.fillText(last.toFixed(1), W - padR + 6, y(last) + 4);
+}
+
+function renderBt(r) {
+  const box = (t, o) => `<div><b>${t}</b>Trades: ${o.trades}<br>Winrate: ${o.winrate_}%<br>Profit factor: ${o.profit_factor}<br><span class="${o.netto_ >= 0 ? 'up' : 'dn'}">Netto: ${o.netto_}%</span><br>Max drawdown: ${o.max_drawdown_}%<br>Fees: ${o.fees_}%<br>TP/SL/tijd: ${o.exits.TP}/${o.exits.SL}/${o.exits.TIME}</div>`;
+  const fix = o => ({...o, winrate_: o['winrate_%'], netto_: o['netto_%'], max_drawdown_: o['max_drawdown_%'], fees_: o['fees_%_van_start']});
+  $('btRes').innerHTML = box(`Volledig (${r.dagen} d)`, fix(r.volledig)) + box('1e helft', fix(r.eerste_helft)) + box('2e helft', fix(r.tweede_helft)) + box('Zonder fees', fix(r.zonder_fees));
+}
+
+async function pollBt() {
+  const b = await api('/api/backtest');
+  if (b.running) { $('btStatus').textContent = 'bezig… (data ophalen kan een minuut duren)'; setTimeout(pollBt, 3000); return; }
+  $('btStatus').textContent = b.error ? 'Fout: ' + b.error : b.result ? 'klaar' : '';
+  if (b.result) renderBt(b.result);
+}
+
+$('bStart').onclick = async () => {
+  const live = $('mode').classList.contains('live');
+  if (live && !confirm('Je staat op MAINNET met echt geld. Engine starten?')) return;
+  await post('/api/start'); loadStatus();
+};
+$('bStop').onclick = async () => { await post('/api/stop'); loadStatus(); };
+$('bPanic').onclick = async () => {
+  if (!confirm('Open positie sluiten tegen marktprijs, alle orders annuleren en engine pauzeren?')) return;
+  try { await post('/api/panic'); alert('Alles gesloten en gepauzeerd.'); } catch (e) { alert('NOODSTOP MISLUKT: ' + e.message + '\nSluit je positie manueel op Deribit!'); }
+  loadStatus();
+};
+$('bSave').onclick = async () => {
+  const body = {risk: {}, strategy: {}};
+  document.querySelectorAll('[data-g]').forEach(i => body[i.dataset.g][i.dataset.k] = Number(i.value));
+  try { SETTINGS = await post('/api/settings', body); buildForm($('riskForm'), SETTINGS.risk, 'risk'); buildForm($('stratForm'), SETTINGS.strategy, 'strategy'); $('bSave').textContent = 'Opgeslagen ✓'; setTimeout(() => $('bSave').textContent = 'Opslaan', 1500); }
+  catch (e) { alert(e.message); }
+};
+$('bBt').onclick = async () => {
+  try { await post('/api/backtest', {days: +$('btDays').value, taker: +$('btTaker').value, maker: +$('btMaker').value}); pollBt(); }
+  catch (e) { $('btStatus').textContent = e.message; }
+};
+
+async function tick() { try { await loadStatus(); await Promise.all([drawChart(), loadTrades(), loadLogs()]); } catch (e) { console.error(e); } }
+tick(); pollBt(); setInterval(tick, 10000); addEventListener('resize', drawChart);
+</script>
+</body>
+</html>
