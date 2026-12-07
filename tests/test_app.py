@@ -8,7 +8,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 os.environ.update(DATA_DIR=tempfile.mkdtemp(), UI_PASSWORD="testwachtwoord123",
-                  COOKIE_SECURE="false", MODE="dry")
+                  MODE="dry")
 
 import deribit  # noqa: E402
 
@@ -60,3 +60,12 @@ def test_auth_json_overrides_env():
         assert r.headers["Location"] == "/"
     finally:
         os.remove(auth.AUTH_FILE)
+
+
+def test_cookie_secure_auto():
+    cl = server.app.test_client()
+    r = cl.post("/login", data={"pw": "testwachtwoord123"})
+    assert "Secure" not in r.headers["Set-Cookie"]          # http://NAS-IP
+    r = cl.post("/login", data={"pw": "testwachtwoord123"},
+                headers={"X-Forwarded-Proto": "https"})      # via cloudflared
+    assert "Secure" in r.headers["Set-Cookie"]

@@ -7,6 +7,8 @@ import time
 from functools import wraps
 
 from flask import Flask, jsonify, redirect, request, send_from_directory, session
+from flask.sessions import SecureCookieSessionInterface
+from werkzeug.middleware.proxy_fix import ProxyFix
 
 import backtest
 from engine import LOG_BUFFER, MODE, Engine, read_trades, setup_logging
@@ -23,9 +25,22 @@ log.info(f"Wachtwoord voor de webinterface komt uit {pwauth.source()}")
 
 app = Flask(__name__, static_folder="static")
 app.secret_key = os.getenv("SECRET_KEY") or secrets.token_hex(32)
-app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Strict",
-                  SESSION_COOKIE_SECURE=os.getenv("COOKIE_SECURE", "true") == "true",
+app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
                   PERMANENT_SESSION_LIFETIME=12 * 3600)
+# cloudflared zet X-Forwarded-Proto: https -> request.is_secure klopt ook achter de tunnel
+app.wsgi_app = ProxyFix(app.wsgi_app, x_for=1, x_proto=1, x_host=1)
+COOKIE_SECURE = os.getenv("COOKIE_SECURE", "auto").lower()
+
+
+class SessionInterface(SecureCookieSessionInterface):
+    """Secure-cookie via https (tunnel), gewone cookie via http://NAS-IP:poort."""
+    def get_cookie_secure(self, app):
+        if COOKIE_SECURE in ("true", "false"):
+            return COOKIE_SECURE == "true"
+        return request.is_secure
+
+
+app.session_interface = SessionInterface()
 
 engine = Engine()
 backtest_state = {"running": False, "result": None, "error": None}

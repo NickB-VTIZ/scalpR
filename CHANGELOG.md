@@ -1,5 +1,9 @@
 # Changelog
 
+## 1.0.3
+- Login bleef hangen op het loginscherm via http://NAS-IP:3020: cookie-instelling `COOKIE_SECURE=auto`
+  (standaard) kiest nu zelf Secure via https/tunnel en gewoon via http. SameSite=Lax.
+
 ## 1.0.2
 - Wachtwoord instellen via `python passwd.py` in de container (scrypt-hash in /data/auth.json).
   Lost op dat Docker Compose `$` uit UI_PASSWORD weghaalt.
