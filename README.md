@@ -9,6 +9,7 @@ cd /volume1/docker
 git clone https://github.com/NickB-VTIZ/scalpR.git && cd scalpR
 cp .env.example .env && nano .env      # UI_PASSWORD, SECRET_KEY, Deribit testnet-sleutels
 echo "APP_VERSION=1.0.0" >> .env
+mkdir -p data                          # Synology maakt bind-mountmappen niet zelf aan
 sudo docker compose pull && sudo docker compose up -d
 ```
 Voeg daarna `apps.config.snippet.json` toe aan `/volume1/docker/apps.config.json` (array `apps`).
