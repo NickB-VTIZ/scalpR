@@ -74,3 +74,38 @@ def test_cookie_secure_auto():
 def test_no_cache_headers():
     r = server.app.test_client().get("/")
     assert "no-store" in r.headers["Cache-Control"]
+
+
+def test_all_strategies_backtest():
+    import strategies
+    for name in strategies.STRATEGIES:
+        r = backtest.run(C, strategies.make_params(name, {}), strategy=name)
+        assert r["trades"] >= 0
+
+
+def test_switch_strategy_and_reset_pnl():
+    cl = server.app.test_client()
+    cl.post("/login", data={"pw": "testwachtwoord123"})
+    j = cl.get("/api/status").get_json()
+    csrf = j["csrf"]
+    assert {s["id"] for s in j["strategies"]} >= {"trend_pullback", "vwap_reversion", "bb_squeeze", "ny_orb"}
+    r = cl.post("/api/settings", json={"active": "bb_squeeze", "params": {"bb_squeeze": {"tp_r": 3}}},
+                headers={"X-CSRF": csrf}).get_json()
+    assert r["active"] == "bb_squeeze" and r["params"]["bb_squeeze"]["tp_r"] == 3
+    for n in range(300, 400):
+        deribit.Deribit.candles = lambda self, *a, n=n, **k: C[:n]
+        server.engine.step()
+    server.engine.paper_eq = 10_123.0
+    assert cl.post("/api/reset-pnl", json={}, headers={"X-CSRF": csrf}).get_json()["ok"]
+    st = cl.get("/api/status").get_json()["status"]
+    assert st["pnl_total_usd"] == 0 and st["equity_usd"] == 10_000.0 and st["pnl_since"]
+    assert not os.path.exists(os.path.join(os.environ["DATA_DIR"], "trades.csv"))
+
+
+def test_old_settings_format_migrates():
+    import json
+    import engine
+    json.dump({"risk": {"risk_pct": 1}, "strategy": {"tp_atr": 3.3}}, open(engine.SETTINGS_FILE, "w"))
+    server.engine.load_settings()
+    assert server.engine.settings["params"]["trend_pullback"]["tp_atr"] == 3.3
+    assert server.engine.settings["active"] == "trend_pullback"

@@ -15,12 +15,14 @@ from dataclasses import asdict, fields
 from datetime import datetime, timezone
 
 from deribit import Deribit, DeribitError
-from strategy import Params, indicators, signal_at
+import strategies
+from strategy import Params, indicators
 
 INSTRUMENT = "BTC-PERPETUAL"
 DATA = os.getenv("DATA_DIR", "/data")
 os.makedirs(DATA, exist_ok=True)
 SETTINGS_FILE = os.path.join(DATA, "settings.json")
+STATE_FILE = os.path.join(DATA, "state.json")
 TRADES_FILE = os.path.join(DATA, "trades.csv")
 
 MODE = os.getenv("MODE", "dry").lower()
@@ -90,21 +92,61 @@ class Engine:
             "day_start_eq": None, "pnl_today_usd": 0.0, "trades_today": 0,
             "halted_today": False, "last_signal": None, "last_check": None,
             "rsi": None, "atr": None, "trend": None, "error": None,
+            "pnl_total_usd": 0.0, "pnl_since": None,
         }
+        self.state = self._load_state()
         self.day = None
         self.entry_time = None
         self.paper = None  # dry-mode positie
-        self.paper_eq = 10_000.0
+        self.paper_eq = float(self.state.get("paper_eq", 10_000.0))
+        self.st["pnl_since"] = self.state.get("baseline_time")
         self.candles, self.ind = [], None
+
+    # ---------- persistente status (PnL-basis, papieren equity) ----------
+    def _load_state(self):
+        try:
+            return json.load(open(STATE_FILE))
+        except Exception:
+            return {}
+
+    def _save_state(self):
+        json.dump(self.state, open(STATE_FILE, "w"), indent=2)
+
+    def reset_pnl(self, archive=True):
+        """PnL-teller op nul: nieuwe basis = huidige equity. Tradejournaal wordt gearchiveerd."""
+        with self.lock:
+            if not self.trading():
+                if self.paper:
+                    self._close_paper(self.st["price"], "PnL-reset")
+                self.paper_eq = 10_000.0
+            eq = self.st["equity_usd"] if self.trading() else self.paper_eq
+            if eq is None:
+                raise RuntimeError("Nog geen equity bekend – probeer over enkele seconden opnieuw")
+            now = datetime.now(timezone.utc).isoformat()
+            self.state.update(baseline_eq=eq, baseline_time=now, paper_eq=self.paper_eq)
+            self._save_state()
+            self.st.update(day_start_eq=eq, pnl_today_usd=0.0, pnl_total_usd=0.0, pnl_since=now,
+                           trades_today=0, halted_today=False, equity_usd=round(eq, 2))
+            if archive and os.path.exists(TRADES_FILE):
+                stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
+                os.rename(TRADES_FILE, os.path.join(DATA, f"trades-{stamp}.csv"))
+        log.warning(f"PnL gereset – nieuwe basis ${eq:,.2f}")
 
     # ---------- instellingen ----------
     def load_settings(self):
-        s = {"risk": dict(DEFAULT_RISK), "strategy": asdict(Params())}
+        s = {"risk": dict(DEFAULT_RISK), "active": strategies.DEFAULT,
+             "params": strategies.default_params()}
         if os.path.exists(SETTINGS_FILE):
             try:
                 saved = json.load(open(SETTINGS_FILE))
                 s["risk"].update(saved.get("risk", {}))
-                s["strategy"].update(saved.get("strategy", {}))
+                if "strategy" in saved:  # oud formaat (v1.0.x)
+                    s["params"]["trend_pullback"].update(saved["strategy"])
+                for k, v in saved.get("params", {}).items():
+                    if k in s["params"]:
+                        s["params"][k].update(v)
+                if saved.get("active") in strategies.STRATEGIES:
+                    s["active"] = saved["active"]
             except Exception as e:
                 log.error(f"settings.json onleesbaar: {e}")
         self.settings = self._clamp(s)
@@ -116,23 +158,34 @@ class Engine:
         r["max_position_usd"] = min(max(float(r["max_position_usd"]), 10), HARD_MAX_POS)
         r["daily_loss_pct"] = min(max(float(r["daily_loss_pct"]), 0.1), 20)
         r["max_trades_day"] = int(min(max(int(r["max_trades_day"]), 0), 100))
-        valid = {f.name: f.type for f in fields(Params)}
-        s["strategy"] = {k: (int(v) if valid[k] in (int, "int") else float(v))
-                         for k, v in s["strategy"].items() if k in valid}
+        if s.get("active") not in strategies.STRATEGIES:
+            s["active"] = strategies.DEFAULT
+        s["params"] = {k: asdict(strategies.make_params(k, v)) for k, v in s["params"].items()
+                       if k in strategies.STRATEGIES}
         return s
 
     def save_settings(self, new):
         with self.lock:
+            params = {k: dict(v) for k, v in self.settings["params"].items()}
+            for k, v in new.get("params", {}).items():
+                if k in params:
+                    params[k].update(v)
             s = {"risk": {**self.settings["risk"], **new.get("risk", {})},
-                 "strategy": {**self.settings["strategy"], **new.get("strategy", {})}}
+                 "active": new.get("active", self.settings["active"]), "params": params}
             self.settings = self._clamp(s)
             json.dump(self.settings, open(SETTINGS_FILE, "w"), indent=2)
-            log.info(f"Instellingen bijgewerkt: {self.settings['risk']}")
+            log.info(f"Instellingen bijgewerkt: strategie {self.settings['active']}, "
+                     f"risico {self.settings['risk']}")
         return self.settings
 
     @property
     def p(self):
-        return Params(**self.settings["strategy"])
+        a = self.settings["active"]
+        return strategies.make_params(a, self.settings["params"][a])
+
+    @property
+    def strat(self):
+        return strategies.STRATEGIES[self.settings["active"]]
 
     # ---------- start/stop ----------
     def start(self):
@@ -166,7 +219,7 @@ class Engine:
     def refresh_market(self):
         candles = self.market.candles(INSTRUMENT, "5")
         closed = candles[:-1]
-        ind = indicators(closed, self.p)
+        ind = indicators(closed, Params())
         with self.lock:
             self.candles, self.ind = candles, ind
             self.st["price"] = candles[-1]["c"]
@@ -190,8 +243,13 @@ class Engine:
             if today != self.day:
                 self.day = today
                 self.st.update(day_start_eq=eq, trades_today=0, halted_today=False)
+            if "baseline_eq" not in self.state:
+                self.state.update(baseline_eq=eq, baseline_time=datetime.now(timezone.utc).isoformat())
+                self._save_state()
+                self.st["pnl_since"] = self.state["baseline_time"]
             self.st.update(equity_usd=round(eq, 2), position_usd=size, avg_price=avg,
-                           pnl_today_usd=round(eq - self.st["day_start_eq"], 2))
+                           pnl_today_usd=round(eq - self.st["day_start_eq"], 2),
+                           pnl_total_usd=round(eq - self.state["baseline_eq"], 2))
             if not size:
                 self.st.update(sl=None, tp=None)
         return eq, size
@@ -217,6 +275,8 @@ class Engine:
     def _close_paper(self, price, reason):
         pnl = self._paper_unrealized(price) - abs(self.paper["size"]) * 0.0005 * 2
         self.paper_eq += pnl
+        self.state["paper_eq"] = self.paper_eq
+        self._save_state()
         log.info(f"[PAPIER] positie gesloten ({reason}) @ {price:.1f}, PnL ${pnl:.2f}")
         journal({"tijd": datetime.now(timezone.utc).isoformat(), "mode": MODE, "actie": "exit",
                  "side": "", "amount_usd": abs(self.paper["size"]), "prijs": round(price, 1),
@@ -234,8 +294,8 @@ class Engine:
 
     # ---------- één cyclus per gesloten candle ----------
     def step(self):
-        closed, ind = self.refresh_market()
-        p, r = self.p, self.settings["risk"]
+        closed, chart_ind = self.refresh_market()
+        p, r, strat = self.p, self.settings["risk"], self.strat
         price = closed[-1]["c"]
         if not self.trading():
             self._check_paper_exits(closed[-1])
@@ -260,12 +320,17 @@ class Engine:
         if self.st["halted_today"] or self.st["trades_today"] >= r["max_trades_day"]:
             return
 
-        s = signal_at(closed, ind, len(closed) - 1, p)
-        log.info(f"prijs {price:.1f} | RSI {ind['rsi'][-1]:.1f} | ATR {ind['atr'][-1]:.1f} | "
-                 f"trend {self.st['trend']} | signaal {s['side'] if s else '-'}")
+        ind = strat["prepare"](closed, p)
+        s = strat["signal"](closed, ind, len(closed) - 1, p)
+        log.info(f"[{strat['label']}] prijs {price:.1f} | RSI {chart_ind['rsi'][-1]:.1f} | "
+                 f"ATR {chart_ind['atr'][-1]:.1f} | trend {self.st['trend']} | signaal {s['side'] if s else '-'}")
         if not s:
             return
 
+        long = s["side"] == "buy"
+        if (s["sl"] >= price or s["tp"] <= price) if long else (s["sl"] <= price or s["tp"] >= price):
+            log.warning(f"Ongeldig signaal genegeerd (SL/TP aan verkeerde kant): {s}")
+            return
         stop_pct = abs(price - s["sl"]) / price
         usd = min(eq * r["risk_pct"] / 100 / stop_pct, eq * r["max_leverage"], r["max_position_usd"])
         amount = int(usd // 10 * 10)
@@ -296,13 +361,13 @@ class Engine:
         with self.lock:
             self.st["trades_today"] += 1
             self.st.update(sl=round_tick(sl), tp=round_tick(tp),
-                           last_signal={"side": side, "tijd": datetime.now(timezone.utc).isoformat(),
+                           last_signal={"side": side, "strategie": self.settings["active"], "tijd": datetime.now(timezone.utc).isoformat(),
                                         "prijs": avg})
         log.info(f"{'[PAPIER] ' if not self.trading() else ''}ENTRY {side} {amount} USD @ {avg:.1f} "
                  f"SL {sl:.1f} TP {tp:.1f}")
         journal({"tijd": datetime.now(timezone.utc).isoformat(), "mode": MODE, "actie": "entry",
                  "side": side, "amount_usd": amount, "prijs": round(avg, 1), "sl": round_tick(sl),
-                 "tp": round_tick(tp), "reden": "signaal", "pnl_usd": ""})
+                 "tp": round_tick(tp), "reden": strat["label"], "pnl_usd": ""})
 
     def _loop(self):
         errors = 0

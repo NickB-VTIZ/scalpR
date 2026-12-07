@@ -17,7 +17,7 @@ header h1{font-size:17px;margin:0}
 button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:#21262d;color:var(--txt);cursor:pointer}
 button:hover{border-color:var(--mut)}
 .go{background:#238636;border-color:#238636}.panic{background:var(--dn);border-color:var(--dn);font-weight:700}
-main{padding:20px;display:grid;gap:16px;grid-template-columns:repeat(12,1fr);max-width:1400px;margin:auto}
+main{padding:20px;display:grid;align-items:start;gap:16px;grid-template-columns:repeat(12,1fr);max-width:1400px;margin:auto}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
 .card h2{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);margin:0 0 12px}
 .kpis{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
@@ -41,6 +41,8 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
 .bt{display:grid;grid-template-columns:repeat(auto-fit,minmax(160px,1fr));gap:10px;margin-top:12px}
 .bt div{background:var(--bg);border:1px solid var(--line);border-radius:8px;padding:10px;font-size:12px;line-height:1.6}
 .bt b{display:block;font-size:13px;margin-bottom:4px}
+.sel{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:8px;font:inherit}
+.bttab td,.bttab th{text-align:right}.bttab td:first-child,.bttab th:first-child{text-align:left}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .row input{width:80px;background:var(--bg);border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:6px}
 </style>
@@ -62,6 +64,7 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
     <div class="card kpi"><div class="l">Prijs BTC-PERP</div><div class="v" id="kPrice">–</div></div>
     <div class="card kpi"><div class="l">Equity</div><div class="v" id="kEq">–</div></div>
     <div class="card kpi"><div class="l">PnL vandaag</div><div class="v" id="kPnl">–</div></div>
+    <div class="card kpi"><div class="l" style="display:flex;justify-content:space-between">PnL sinds reset <a href="#" id="bReset" title="PnL resetten" style="color:var(--acc);text-decoration:none">↺ reset</a></div><div class="v" id="kTot">–</div><div id="kSince" style="font-size:11px;color:var(--mut);margin-top:2px"></div></div>
     <div class="card kpi"><div class="l">Positie</div><div class="v" id="kPos">–</div></div>
     <div class="card kpi"><div class="l">Trend · RSI · ATR</div><div class="v" id="kInd" style="font-size:17px">–</div></div>
     <div class="card kpi"><div class="l">Trades vandaag</div><div class="v" id="kTr">–</div></div>
@@ -73,20 +76,25 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
   </section>
 
   <section class="card side">
-    <h2>Risico</h2>
+    <h2>Strategie</h2>
+    <select id="stratSel" class="sel"></select>
+    <div id="stratDesc" style="color:var(--mut);font-size:12px;margin:8px 0 4px;line-height:1.5"></div>
+    <details><summary>Parameters van deze strategie</summary><div class="form" id="stratForm"></div></details>
+    <h2 style="margin-top:16px">Risico</h2>
     <div class="form" id="riskForm"></div>
-    <details><summary>Strategieparameters</summary><div class="form" id="stratForm"></div></details>
     <button class="go" id="bSave" style="margin-top:12px;width:100%">Opslaan</button>
     <div class="warn">Wijzigingen gelden vanaf de volgende candle. De modus (dry/testnet/live) kan enkel in de container-instellingen worden gewijzigd.</div>
   </section>
 
   <section class="card full">
-    <h2>Backtest (Deribit-data, huidige instellingen)</h2>
+    <h2>Backtest (Deribit-data, huidige instellingen en risico)</h2>
     <div class="row">Dagen <input id="btDays" type="number" value="60" min="7" max="365">
       Taker % <input id="btTaker" type="number" value="0.05" step="0.005">
       Maker % <input id="btMaker" type="number" value="0" step="0.005">
+      <select id="btWhich" class="sel" style="width:auto"><option value="active">Actieve strategie</option><option value="all">Alle strategieën vergelijken</option></select>
       <button id="bBt">Start backtest</button><span id="btStatus" style="color:var(--mut)"></span></div>
-    <div class="bt" id="btRes"></div>
+    <div class="tw" style="margin-top:12px"><table class="bttab" id="btRes"></table></div>
+    <div class="warn">Volledig / 1e helft / 2e helft = netto % na fees. Een strategie is pas interessant als beide helften positief zijn en de profit factor duidelijk boven 1 ligt.</div>
   </section>
 
   <section class="card half">
@@ -106,10 +114,8 @@ const LABELS = {
   risk_pct: ['Risico per trade (%)', 'Verlies bij stop als % van equity'],
   max_leverage: ['Max hefboom', ''], daily_loss_pct: ['Dagelijkse verliesgrens (%)', 'Daarna geen trades meer tot middernacht UTC'],
   max_trades_day: ['Max trades per dag', ''], max_position_usd: ['Max positie (USD)', ''],
-  ema_fast: ['EMA snel'], ema_slow: ['EMA traag'], ema_trend: ['EMA trend'], rsi_len: ['RSI-lengte'],
-  rsi_long: ['RSI long-drempel'], rsi_short: ['RSI short-drempel'], atr_len: ['ATR-lengte'],
-  sl_atr: ['Stop (× ATR)'], tp_atr: ['Target (× ATR)'], min_atr_pct: ['Min. ATR (% prijs)'], max_bars: ['Tijdstop (candles)'],
 };
+let STRATS = [], SEL = null;
 
 async function api(path, opts = {}) {
   const r = await fetch(path, {...opts, headers: {'Content-Type': 'application/json', 'X-CSRF': CSRF, ...(opts.headers || {})}});
@@ -119,6 +125,15 @@ async function api(path, opts = {}) {
   return j;
 }
 const post = (p, body = {}) => api(p, {method: 'POST', body: JSON.stringify(body)});
+
+function buildStrat() {
+  const st = STRATS.find(x => x.id === SEL);
+  $('stratDesc').textContent = st.description + (SEL === SETTINGS.active ? '' : '  (nog niet actief – klik Opslaan)');
+  const el = $('stratForm'); el.innerHTML = '';
+  for (const prm of st.params) {
+    el.insertAdjacentHTML('beforeend', `<label for="p_${prm.key}">${prm.label}</label><input id="p_${prm.key}" data-p="${prm.key}" type="number" step="any" value="${SETTINGS.params[SEL][prm.key]}">`);
+  }
+}
 
 function buildForm(el, obj, group) {
   el.innerHTML = '';
@@ -133,7 +148,11 @@ async function loadStatus() {
   const j = await api('/api/status');
   CSRF = j.csrf; LIMITS = j.limits;
   const s = j.status;
-  if (!SETTINGS) { SETTINGS = j.settings; buildForm($('riskForm'), SETTINGS.risk, 'risk'); buildForm($('stratForm'), SETTINGS.strategy, 'strategy'); }
+  if (!SETTINGS) {
+    SETTINGS = j.settings; STRATS = j.strategies; SEL = SETTINGS.active;
+    $('stratSel').innerHTML = STRATS.map(x => `<option value="${x.id}">${x.label}</option>`).join('');
+    $('stratSel').value = SEL; buildStrat(); buildForm($('riskForm'), SETTINGS.risk, 'risk');
+  }
   $('mode').textContent = s.mode.toUpperCase() + (s.mode === 'dry' ? ' · papier' : s.mode === 'live' ? ' · ECHT GELD' : ' · nepgeld');
   $('mode').className = 'badge ' + s.mode;
   $('run').textContent = s.running ? (s.halted_today ? 'GESTOPT VANDAAG' : 'ACTIEF') : 'GEPAUZEERD';
@@ -142,6 +161,9 @@ async function loadStatus() {
   $('kEq').textContent = usd(s.equity_usd, 2);
   $('kPnl').textContent = (s.pnl_today_usd >= 0 ? '+' : '') + usd(s.pnl_today_usd, 2);
   $('kPnl').className = 'v ' + (s.pnl_today_usd >= 0 ? 'up' : 'dn');
+  $('kTot').textContent = (s.pnl_total_usd >= 0 ? '+' : '') + usd(s.pnl_total_usd, 2);
+  $('kTot').className = 'v ' + (s.pnl_total_usd >= 0 ? 'up' : 'dn');
+  $('kSince').textContent = s.pnl_since ? 'sinds ' + new Date(s.pnl_since).toLocaleString('nl-BE') : '';
   $('kPos').innerHTML = s.position_usd ? `<span class="${s.position_usd > 0 ? 'up' : 'dn'}">${s.position_usd > 0 ? 'LONG' : 'SHORT'} ${usd(Math.abs(s.position_usd))}</span><div style="font-size:12px;color:var(--mut)">@ ${usd(s.avg_price, 1)}${s.sl ? ' · SL ' + s.sl + ' · TP ' + s.tp : ''}</div>` : 'flat';
   $('kInd').textContent = `${s.trend ?? '–'} · ${s.rsi ?? '–'} · ${s.atr ?? '–'}`;
   $('kTr').textContent = `${s.trades_today} / ${SETTINGS.risk.max_trades_day}`;
@@ -192,9 +214,9 @@ async function drawChart() {
 }
 
 function renderBt(r) {
-  const box = (t, o) => `<div><b>${t}</b>Trades: ${o.trades}<br>Winrate: ${o.winrate_}%<br>Profit factor: ${o.profit_factor}<br><span class="${o.netto_ >= 0 ? 'up' : 'dn'}">Netto: ${o.netto_}%</span><br>Max drawdown: ${o.max_drawdown_}%<br>Fees: ${o.fees_}%<br>TP/SL/tijd: ${o.exits.TP}/${o.exits.SL}/${o.exits.TIME}</div>`;
-  const fix = o => ({...o, winrate_: o['winrate_%'], netto_: o['netto_%'], max_drawdown_: o['max_drawdown_%'], fees_: o['fees_%_van_start']});
-  $('btRes').innerHTML = box(`Volledig (${r.dagen} d)`, fix(r.volledig)) + box('1e helft', fix(r.eerste_helft)) + box('2e helft', fix(r.tweede_helft)) + box('Zonder fees', fix(r.zonder_fees));
+  const pct = v => `<span class="${v >= 0 ? 'up' : 'dn'}">${v > 0 ? '+' : ''}${v}%</span>`;
+  $('btRes').innerHTML = `<thead><tr><th>Strategie (${r.dagen} d)</th><th>Trades</th><th>Winrate</th><th>Profit factor</th><th>Volledig</th><th>1e helft</th><th>2e helft</th><th>Max DD</th><th>Fees</th><th>Zonder fees</th></tr></thead><tbody>` +
+    r.strategieen.map(x => { const v = x.volledig; return `<tr><td>${x.label}</td><td>${v.trades}</td><td>${v['winrate_%']}%</td><td>${v.profit_factor}</td><td>${pct(v['netto_%'])}</td><td>${pct(x.eerste_helft['netto_%'])}</td><td>${pct(x.tweede_helft['netto_%'])}</td><td>${v['max_drawdown_%']}%</td><td>${v['fees_%_van_start']}%</td><td>${pct(x.zonder_fees['netto_%'])}</td></tr>`; }).join('') + '</tbody>';
 }
 
 async function pollBt() {
@@ -215,14 +237,24 @@ $('bPanic').onclick = async () => {
   try { await post('/api/panic'); alert('Alles gesloten en gepauzeerd.'); } catch (e) { alert('NOODSTOP MISLUKT: ' + e.message + '\nSluit je positie manueel op Deribit!'); }
   loadStatus();
 };
+$('stratSel').onchange = () => { SEL = $('stratSel').value; buildStrat(); };
 $('bSave').onclick = async () => {
-  const body = {risk: {}, strategy: {}};
-  document.querySelectorAll('[data-g]').forEach(i => body[i.dataset.g][i.dataset.k] = Number(i.value));
-  try { SETTINGS = await post('/api/settings', body); buildForm($('riskForm'), SETTINGS.risk, 'risk'); buildForm($('stratForm'), SETTINGS.strategy, 'strategy'); $('bSave').textContent = 'Opgeslagen ✓'; setTimeout(() => $('bSave').textContent = 'Opslaan', 1500); }
-  catch (e) { alert(e.message); }
+  const body = {risk: {}, active: SEL, params: {[SEL]: {}}};
+  document.querySelectorAll('[data-g="risk"]').forEach(i => body.risk[i.dataset.k] = Number(i.value));
+  document.querySelectorAll('[data-p]').forEach(i => body.params[SEL][i.dataset.p] = Number(i.value));
+  try {
+    SETTINGS = await post('/api/settings', body); SEL = SETTINGS.active; buildStrat(); buildForm($('riskForm'), SETTINGS.risk, 'risk');
+    $('bSave').textContent = 'Opgeslagen ✓'; setTimeout(() => $('bSave').textContent = 'Opslaan', 1500);
+  } catch (e) { alert(e.message); }
+};
+$('bReset').onclick = async ev => {
+  ev.preventDefault();
+  const dry = $('mode').classList.contains('dry');
+  if (!confirm('PnL op nul zetten?\n\n• Huidige equity wordt de nieuwe basis\n• Tradelijst wordt gearchiveerd in ./data\n' + (dry ? '• Papieren positie wordt gesloten en equity terug op $10.000' : '• Je echte positie en orders op Deribit blijven ongewijzigd'))) return;
+  try { await post('/api/reset-pnl', {archive: true}); tick(); } catch (e) { alert(e.message); }
 };
 $('bBt').onclick = async () => {
-  try { await post('/api/backtest', {days: +$('btDays').value, taker: +$('btTaker').value, maker: +$('btMaker').value}); pollBt(); }
+  try { await post('/api/backtest', {days: +$('btDays').value, taker: +$('btTaker').value, maker: +$('btMaker').value, strategy: $('btWhich').value}); pollBt(); }
   catch (e) { $('btStatus').textContent = e.message; }
 };
 

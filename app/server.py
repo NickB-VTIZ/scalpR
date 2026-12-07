@@ -11,8 +11,8 @@ from flask.sessions import SecureCookieSessionInterface
 from werkzeug.middleware.proxy_fix import ProxyFix
 
 import backtest
+import strategies
 from engine import LOG_BUFFER, MODE, Engine, read_trades, setup_logging
-from strategy import Params
 
 setup_logging()
 log = logging.getLogger("server")
@@ -99,6 +99,7 @@ def logout():
 @auth
 def status():
     return jsonify(status=engine.st, settings=engine.settings, csrf=session["csrf"],
+                   strategies=strategies.describe(),
                    limits={"risk_pct": float(os.getenv("HARD_MAX_RISK_PCT", "2")),
                            "max_leverage": float(os.getenv("HARD_MAX_LEVERAGE", "5")),
                            "max_position_usd": float(os.getenv("HARD_MAX_POSITION_USD", "10000"))})
@@ -146,6 +147,16 @@ def panic():
         return jsonify(error=str(e)), 500
 
 
+@app.post("/api/reset-pnl")
+@auth
+def reset_pnl():
+    try:
+        engine.reset_pnl(archive=bool(request.get_json(force=True).get("archive", True)))
+        return jsonify(ok=True)
+    except Exception as e:
+        return jsonify(error=str(e)), 400
+
+
 @app.post("/api/settings")
 @auth
 def settings():
@@ -161,20 +172,25 @@ def run_backtest():
     days = int(min(max(int(body.get("days", 60)), 7), 365))
     taker, maker = float(body.get("taker", 0.05)), float(body.get("maker", 0.0))
 
+    which = body.get("strategy", "active")
+    names = list(strategies.STRATEGIES) if which == "all" else [engine.settings["active"]]
+
     def job():
         backtest_state.update(running=True, result=None, error=None)
         try:
             candles = backtest.fetch(days)
-            p = Params(**engine.settings["strategy"])
             risk = engine.settings["risk"]["risk_pct"]
             half = len(candles) // 2
-            backtest_state["result"] = {
-                "candles": len(candles), "dagen": days,
-                "volledig": backtest.run(candles, p, taker, maker, 0.01, risk),
-                "eerste_helft": backtest.run(candles[:half], p, taker, maker, 0.01, risk),
-                "tweede_helft": backtest.run(candles[half:], p, taker, maker, 0.01, risk),
-                "zonder_fees": backtest.run(candles, p, 0, 0, 0, risk),
-            }
+            res = {"candles": len(candles), "dagen": days, "strategieen": []}
+            for n in names:
+                p = strategies.make_params(n, engine.settings["params"][n])
+                run = lambda data, t=taker, m=maker, sl=0.01: backtest.run(data, p, t, m, sl, risk, strategy=n)
+                res["strategieen"].append({
+                    "id": n, "label": strategies.STRATEGIES[n]["label"],
+                    "volledig": run(candles), "eerste_helft": run(candles[:half]),
+                    "tweede_helft": run(candles[half:]), "zonder_fees": run(candles, 0, 0, 0),
+                })
+            backtest_state["result"] = res
         except Exception as e:
             backtest_state["error"] = str(e)
         finally:

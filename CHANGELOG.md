@@ -1,5 +1,14 @@
 # Changelog
 
+## 1.1.0
+- Strategiekeuze in de interface: Trend-pullback, VWAP-reversion, Bollinger-squeeze breakout,
+  NY opening-range breakout. Parameters per strategie.
+- Backtest kan alle strategieën naast elkaar vergelijken (volledig, per helft, zonder fees).
+- PnL-reset: "PnL sinds reset" met ↺-knop; tradelijst wordt gearchiveerd in ./data.
+  In dry-mode wordt de papieren equity terug op $10.000 gezet.
+- Papieren equity en PnL-basis blijven bewaard na herstart (./data/state.json).
+- Oude settings.json wordt automatisch omgezet.
+
 ## 1.0.4
 - `Cache-Control: no-store` op alle antwoorden, zodat Cloudflare de loginpagina niet cachet
   (anders bleef je na inloggen via de tunnel op het loginscherm).

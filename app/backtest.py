@@ -13,7 +13,8 @@ import csv
 import time
 
 from deribit import Deribit
-from strategy import Params, indicators, signal_at
+from strategies import DEFAULT, STRATEGIES, make_params
+from strategy import Params
 
 
 def fetch(days, instrument="BTC-PERPETUAL"):
@@ -38,14 +39,15 @@ def load_csv(path):
         return [{k: float(v) for k, v in row.items()} for row in csv.DictReader(f)]
 
 
-def run(candles, p: Params, taker=0.05, maker=0.0, slip=0.01, risk=0.5,
-        start_equity=10_000.0, tp_is_maker=True):
-    ind = indicators(candles, p)
+def run(candles, p, taker=0.05, maker=0.0, slip=0.01, risk=0.5,
+        start_equity=10_000.0, tp_is_maker=True, strategy=DEFAULT):
+    st = STRATEGIES[strategy]
+    ind = st["prepare"](candles, p)
     eq, peak, maxdd, fees_total = start_equity, start_equity, 0.0, 0.0
     trades, pos, i = [], None, 0
     while i < len(candles) - 1:
         if pos is None:
-            s = signal_at(candles, ind, i, p)
+            s = st["signal"](candles, ind, i, p)
             if s:
                 o = candles[i + 1]["o"]
                 entry = o * (1 + slip / 100) if s["side"] == "buy" else o * (1 - slip / 100)
@@ -104,12 +106,13 @@ def main():
 
     candles = load_csv(a.csv) if a.csv else fetch(a.days)
     print(f"{len(candles)} candles geladen")
-    p = Params()
     half = len(candles) // 2
-    # Eerste helft vs tweede helft: als het resultaat sterk verschilt, is de strategie niet robuust.
-    for name, data in (("Volledig", candles), ("1e helft", candles[:half]), ("2e helft", candles[half:])):
-        print(name.ljust(9), run(data, p, a.taker, a.maker, a.slip, a.risk))
-    print("Zonder fees", run(candles, p, 0, 0, 0, a.risk))
+    for name in STRATEGIES:
+        p = make_params(name, {})
+        print(f"== {name}")
+        # Eerste helft vs tweede helft: als het resultaat sterk verschilt, is de strategie niet robuust.
+        for label, data in (("Volledig", candles), ("1e helft", candles[:half]), ("2e helft", candles[half:])):
+            print(label.ljust(9), run(data, p, a.taker, a.maker, a.slip, a.risk, strategy=name))
 
 
 if __name__ == "__main__":

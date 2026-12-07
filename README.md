@@ -36,6 +36,16 @@ Tests lokaal: `pip install -r requirements.txt pytest && pytest -q tests`
 `dry` (papier) → `testnet` (nepgeld, minstens 2–4 weken) → eventueel `live` met
 `CONFIRM_LIVE=JA_IK_BEGRIJP_HET_RISICO`, een klein bedrag en een API-sleutel **zonder opnamerechten**.
 
+## Strategieën (kiezen in de interface)
+| Strategie | Idee |
+|---|---|
+| Trend-pullback | Met de trend (EMA 21/50/200) instappen na een terugval, RSI-herstel als trigger |
+| VWAP-reversion | Terug naar de dag-VWAP na een overdreven uitschieter, alleen in een zijwaartse markt |
+| Bollinger-squeeze breakout | Uitbraak met volume na een periode van lage volatiliteit |
+| NY opening-range breakout | Uitbraak uit de range van de eerste 30 min na 9:30 New York |
+
+Vergelijk ze eerst met de backtest ("Alle strategieën vergelijken") voor je er één activeert.
+
 ## Interface
 Live prijs, equity, PnL, positie met SL/TP · 5m-grafiek met EMA 21/50/200 · start / pauze / **noodstop**
 · risico- en strategieparameters (begrensd door `HARD_MAX_*` in `.env`) · backtest · tradejournaal · log.
