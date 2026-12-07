@@ -5,12 +5,13 @@ import os
 from datetime import datetime
 
 import strategies
+import tweets
 from strategies import orb_prepare, session_vwap, sq_prepare
 from strategy import ema
 
 COLORS = {"trend_pullback": "#58a6ff", "vwap_reversion": "#e3b341",
-          "bb_squeeze": "#a371f7", "ny_orb": "#39c5cf", "echt": "#ffffff"}
-SHORT = {"trend_pullback": "TR", "vwap_reversion": "VW", "bb_squeeze": "BB", "ny_orb": "ORB"}
+          "bb_squeeze": "#a371f7", "ny_orb": "#39c5cf", "crypto_ed": "#ff7bd5", "echt": "#ffffff"}
+SHORT = {"trend_pullback": "TR", "vwap_reversion": "VW", "bb_squeeze": "BB", "ny_orb": "ORB", "crypto_ed": "ED"}
 
 
 def _line(candles, values):
@@ -107,6 +108,18 @@ def build(candles, settings, data_dir):
                 color="#3fb950" if pnl >= 0 else "#f85149",
                 text=f"ECHT {r['reden']} {'+' if pnl >= 0 else ''}{pnl:.0f}",
                 info=f"Echte exit ({r['reden']}): ${pnl:.2f}")
+    try:
+        for c in tweets.calls(days=40):
+            if not c["gebruik"]:
+                continue
+            buy = c["side"] == "buy"
+            lv = " · ".join(f"{k.upper()} {c[k]:,.0f}" for k in ("entry", "sl", "tp") if c.get(k))
+            add("crypto_ed", c["t"] // 1000, position="belowBar" if buy else "aboveBar",
+                shape="arrowUp" if buy else "arrowDown", color=COLORS["crypto_ed"],
+                text=f"ED {'LONG' if buy else 'SHORT'}",
+                info=f"Crypto Ed: {'LONG' if buy else 'SHORT'}{' · ' + lv if lv else ''} – “{c['text'][:120]}”")
+    except Exception:
+        pass
     markers.sort(key=lambda m: m["time"])
 
     return {
@@ -117,5 +130,5 @@ def build(candles, settings, data_dir):
         "overlays": overlays,
         "markers": markers,
         "colors": COLORS,
-        "labels": {k: v["label"] for k, v in strategies.STRATEGIES.items()},
+        "labels": {**{k: v["label"] for k, v in strategies.STRATEGIES.items()}, "crypto_ed": "Crypto Ed (X)"},
     }

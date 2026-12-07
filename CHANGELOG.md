@@ -1,5 +1,12 @@
 # Changelog
 
+## 1.5.0
+- Backtest op elke timeframe (1m–1d), tot 730 dagen, met candle-cache op de NAS.
+- Backtest "alles samen" zoals live (één positie, eerste signaal wint) met bijdrage per bron.
+- Aantal trades, per week en per maand; volledige tradelijst met filter en CSV-export.
+- Crypto Ed (X): tweets ophalen via de X API of importeren, NL/EN-parser met correcties,
+  analyse (juist % na 1u/4u/24u), als bron in de backtest en als markers in de grafiek.
+
 ## 1.4.0
 - Interactieve grafiek met TradingView Lightweight Charts (Apache 2.0, lokaal meegeleverd):
   zoomen, verschuiven, crosshair met OHLC, volume.

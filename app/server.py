@@ -12,6 +12,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 
 import backtest
 import strategies
+import tweets
 from engine import LOG_BUFFER, MODE, TICK_SECONDS, Engine, read_signals, read_trades, setup_logging, strategy_stats
 
 setup_logging()
@@ -171,38 +172,57 @@ def settings():
     return jsonify(engine.save_settings(request.get_json(force=True)))
 
 
+CACHE_DIR = os.path.join(os.getenv("DATA_DIR", "/data"), "cache")
+ED = {"id": "crypto_ed", "label": "Crypto Ed (X)"}
+tweet_state = {"running": False, "progress": None, "result": None, "error": None, "analyse": None}
+
+
+def ed_external(candles, tf_min, body):
+    calls = [c for c in tweets.calls(min_conf=int(body.get("ed_min_conf", 2))) if c["gebruik"]]
+    sig = backtest.external_signals(candles, calls, tf_min, float(body.get("ed_sl_pct", 2.0)),
+                                    float(body.get("ed_tp_pct", 4.0)), float(body.get("ed_max_hours", 48)))
+    return {**ED, "signals": sig}, calls
+
+
 @app.post("/api/backtest")
 @auth
 def run_backtest():
     if backtest_state["running"]:
         return jsonify(error="backtest loopt al"), 409
     body = request.get_json(force=True)
-    days = int(min(max(int(body.get("days", 60)), 7), 365))
+    tf = str(body.get("tf", "5"))
+    if tf not in backtest.RESOLUTIONS:
+        return jsonify(error=f"onbekende timeframe {tf}"), 400
+    days = int(min(max(int(body.get("days", 60)), 1), backtest.max_days(tf)))
     taker, maker = float(body.get("taker", 0.05)), float(body.get("maker", 0.0))
-
-    which = body.get("strategy", "enabled")
-    names = list(strategies.STRATEGIES) if which == "all" else (engine.enabled() or list(strategies.STRATEGIES))
+    mode = "samen" if body.get("mode") == "samen" else "apart"
+    names = [n for n in (body["strategies"] if "strategies" in body else engine.enabled()) if n in strategies.STRATEGIES]
+    with_ed = bool(body.get("crypto_ed"))
+    if not names and not with_ed:
+        return jsonify(error="kies minstens één strategie of Crypto Ed"), 400
 
     def job():
-        backtest_state.update(running=True, result=None, error=None)
+        backtest_state.update(running=True, result=None, error=None, progress="start")
         try:
-            candles = backtest.fetch(days)
-            risk = engine.settings["risk"]["risk_pct"]
-            half = len(candles) // 2
-            res = {"candles": len(candles), "dagen": days, "strategieen": []}
-            for n in names:
-                p = strategies.make_params(n, engine.settings["params"][n])
-                run = lambda data, t=taker, m=maker, sl=0.01: backtest.run(data, p, t, m, sl, risk, strategy=n)
-                res["strategieen"].append({
-                    "id": n, "label": strategies.STRATEGIES[n]["label"],
-                    "volledig": run(candles), "eerste_helft": run(candles[:half]),
-                    "tweede_helft": run(candles[half:]), "zonder_fees": run(candles, 0, 0, 0),
-                })
+            candles = backtest.fetch(days, tf, cache_dir=CACHE_DIR,
+                                     progress=lambda m: backtest_state.update(progress=m))
+            backtest_state["progress"] = f"{len(candles)} candles – rekenen…"
+            r = engine.settings["risk"]
+            sources = [(n, strategies.make_params(n, engine.settings["params"][n])) for n in names]
+            ext = None
+            if with_ed:
+                ext, calls = ed_external(candles, backtest.RESOLUTIONS[tf], body)
+            res = backtest.full_run(candles, sources, mode, external=ext, taker=taker, maker=maker,
+                                    risk=r["risk_pct"], max_lev=min(r["max_leverage"], 5.0), days=days)
+            res.update(dagen=days, tf=tf, mode=mode)
+            if with_ed:
+                res["crypto_ed_calls"] = len(calls)
             backtest_state["result"] = res
         except Exception as e:
+            log.exception("backtest")
             backtest_state["error"] = str(e)
         finally:
-            backtest_state["running"] = False
+            backtest_state.update(running=False, progress=None)
 
     threading.Thread(target=job, daemon=True).start()
     return jsonify(ok=True)
@@ -212,6 +232,81 @@ def run_backtest():
 @auth
 def backtest_result():
     return jsonify(backtest_state)
+
+
+# ---------- Crypto Ed (tweets) ----------
+@app.get("/api/tweets")
+@auth
+def tweets_list():
+    days = int(request.args.get("days", 365))
+    min_conf = int(request.args.get("min_conf", 2))
+    return jsonify(status=tweets.status(), calls=tweets.calls(min_conf, days)[::-1],
+                   job={k: v for k, v in tweet_state.items() if k != "analyse"},
+                   analyse=tweet_state["analyse"])
+
+
+def _tweet_job(fn):
+    if tweet_state["running"]:
+        return jsonify(error="er loopt al een taak"), 409
+
+    def run():
+        tweet_state.update(running=True, error=None, result=None, progress="start")
+        try:
+            tweet_state["result"] = fn()
+        except Exception as e:
+            log.exception("tweets")
+            tweet_state["error"] = str(e)
+        finally:
+            tweet_state.update(running=False, progress=None)
+
+    threading.Thread(target=run, daemon=True).start()
+    return jsonify(ok=True)
+
+
+@app.post("/api/tweets/fetch")
+@auth
+def tweets_fetch():
+    days = int(min(max(int(request.get_json(force=True).get("days", 365)), 1), 730))
+    return _tweet_job(lambda: tweets.fetch_from_x(days, lambda m: tweet_state.update(progress=m)))
+
+
+@app.post("/api/tweets/import")
+@auth
+def tweets_import():
+    if "file" in request.files:
+        f = request.files["file"]
+        raw, name = f.read().decode("utf-8", "replace"), f.filename or ""
+    else:
+        body = request.get_json(force=True)
+        raw, name = body.get("text", ""), body.get("filename", "")
+    if not raw.strip():
+        return jsonify(error="niets om te importeren"), 400
+    try:
+        return jsonify(tweets.import_text(raw, name))
+    except Exception as e:
+        return jsonify(error=f"kon niet lezen: {e}"), 400
+
+
+@app.post("/api/tweets/override")
+@auth
+def tweets_override():
+    b = request.get_json(force=True)
+    tweets.set_override(str(b.get("id")), b.get("value"))
+    return jsonify(ok=True)
+
+
+@app.post("/api/tweets/analyse")
+@auth
+def tweets_analyse():
+    b = request.get_json(force=True)
+    days, min_conf = int(b.get("days", 365)), int(b.get("min_conf", 2))
+
+    def fn():
+        candles = backtest.fetch(days + 2, "15", cache_dir=CACHE_DIR,
+                                 progress=lambda m: tweet_state.update(progress=m))
+        tweet_state["analyse"] = tweets.analyze(tweets.calls(min_conf, days), candles)
+        return {"ok": True}
+    return _tweet_job(fn)
 
 
 def market_refresher():

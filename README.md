@@ -58,6 +58,24 @@ Signalen worden bevestigd bij het sluiten van een 5m-candle. Daarnaast volgt een
 
 Vergelijk de strategieën eerst met de backtest ("Alle strategieën vergelijken").
 
+## Backtest
+- Elke Deribit-timeframe: 1m, 3m, 5m, 10m, 15m, 30m, 1u, 2u, 3u, 6u, 12u, 1d (1m max. 60 dagen, 3m max. 180, rest tot 730).
+- **Elke bron apart** of **alles samen** (zoals live: één positie tegelijk, eerste signaal in prioriteitsvolgorde wint),
+  met bijdrage per bron en hoeveel signalen wegvielen omdat er al een positie openstond.
+- Aantal trades, trades per week en per maand, en een volledige tradelijst (filter per bron, CSV-export).
+- Candles worden bewaard in `./data/cache`, volgende backtests halen enkel het ontbrekende op.
+- Let op: de strategieparameters (bv. "tijdstop in candles") gelden per candle van de gekozen timeframe.
+  De NY opening-range breakout is bedoeld voor timeframes tot 30m.
+
+## Crypto Ed (X)
+Tweets van @Crypto_Ed_NL als extra signaalbron (analyse, backtest, grafiek – nog niet live).
+- Ophalen via de X API: zet `X_BEARER_TOKEN` in `.env` en klik "Tweets ophalen". X rekent per gelezen post
+  (pay-per-use); bewaarde tweets worden niet opnieuw opgehaald.
+- Of importeer zelf: X-archief (`tweets.js`), CSV (`datum`,`tekst`) of tekstregels `YYYY-MM-DD HH:MM tekst`.
+- Een NL/EN-parser haalt richting (long/short) en niveaus (entry, SL, TP) uit de tekst. Controleer en corrigeer
+  in de lijst; zonder niveau gebruikt de backtest de ingestelde stop/target-% en maximale duur.
+- Analyse: hoe vaak bewoog BTC 1u / 4u / 24u na de call in de aangegeven richting.
+
 ## Meldingen
 Zet `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` en/of `NTFY_URL` in `.env` (daarna `docker compose up -d`).
 Je krijgt dan een bericht bij elk signaal, elke echte entry/exit, en bij fouten of de dagelijkse verliesgrens.

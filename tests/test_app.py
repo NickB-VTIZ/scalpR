@@ -4,6 +4,7 @@ import os
 import random
 import sys
 import tempfile
+import threading
 import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
@@ -199,3 +200,70 @@ def test_chart_payload():
     assert len(d["candles"]) == len(C) and set(d["overlays"]) == {"trend_pullback", "vwap_reversion", "bb_squeeze", "ny_orb"}
     assert all(m["time"] <= d["candles"][-1]["time"] for m in d["markers"])
     assert cl.get("/static/vendor/lightweight-charts.standalone.production.js").status_code == 200
+
+
+def _wait(cl, path, key="running", n=200):
+    for _ in range(n):
+        j = cl.get(path).get_json()
+        if not j.get(key) and not j.get("job", {}).get("running"):
+            return j
+        threading.Event().wait(0.05)   # time.sleep wordt in sommige tests weggepatcht
+    raise AssertionError("timeout")
+
+
+def test_backtest_timeframes_modes_and_trades(monkeypatch):
+    import backtest as bt
+    cl, csrf = login()
+    deribit.Deribit.candles = lambda self, *a, **k: C
+    monkeypatch.setattr(bt.time, "sleep", lambda s: None)
+    for tf, mode in (("15", "apart"), ("60", "samen")):
+        r = cl.post("/api/backtest", json={"tf": tf, "days": 3, "mode": mode,
+                                           "strategies": ["trend_pullback", "bb_squeeze"]}, headers={"X-CSRF": csrf})
+        assert r.status_code == 200, r.get_json()
+        res = _wait(cl, "/api/backtest")
+        assert res["error"] is None, res["error"]
+        out = res["result"]
+        assert out["tf"] == tf and out["mode"] == mode
+        assert len(out["rijen"]) == (2 if mode == "apart" else 1)
+        assert sum(x["volledig"]["trades"] for x in out["rijen"]) == len(out["trades"])
+    assert cl.post("/api/backtest", json={"tf": "7"}, headers={"X-CSRF": csrf}).status_code == 400
+
+
+def test_crypto_ed_import_override_analyse_backtest(monkeypatch):
+    import backtest as bt
+    from datetime import datetime as dt, timezone as tz
+    cl, csrf = login()
+    deribit.Deribit.candles = lambda self, *a, **k: C
+    monkeypatch.setattr(bt.time, "sleep", lambda s: None)
+    lines = []
+    for k, i in enumerate(range(150, 390, 30)):
+        d = dt.fromtimestamp(C[i]["t"] / 1000 + 60, tz=tz.utc).strftime("%Y-%m-%d %H:%M")
+        side = "long" if k % 2 else "short"
+        lines.append(f"{d} $BTC {side} op {C[i]['c']:.0f}, SL {C[i]['c'] * (0.99 if k % 2 else 1.01):.0f}")
+    lines.append(f"{dt.now(tz.utc):%Y-%m-%d %H:%M} gm allemaal, koffie")
+    r = cl.post("/api/tweets/import", json={"text": "\n".join(lines)}, headers={"X-CSRF": csrf}).get_json()
+    assert r["nieuw"] == len(lines)
+    d = cl.get("/api/tweets?days=3650").get_json()
+    usable = [c for c in d["calls"] if c["gebruik"]]
+    assert len(usable) == 8
+    cl.post("/api/tweets/override", json={"id": usable[0]["id"], "value": "skip"}, headers={"X-CSRF": csrf})
+    d = cl.get("/api/tweets?days=3650").get_json()
+    assert len([c for c in d["calls"] if c["gebruik"]]) == 7
+    cl.post("/api/tweets/analyse", json={"days": 3650}, headers={"X-CSRF": csrf})
+    d = _wait(cl, "/api/tweets?days=3650", key="_")
+    assert d["analyse"] and d["analyse"]["longs"] + d["analyse"]["shorts"] == 7
+    r = cl.post("/api/backtest", json={"tf": "5", "days": 3, "mode": "apart", "strategies": [], "crypto_ed": True},
+                headers={"X-CSRF": csrf})
+    res = _wait(cl, "/api/backtest")
+    assert res["error"] is None, res["error"]
+    assert res["result"]["rijen"][0]["id"] == "crypto_ed" and res["result"]["crypto_ed_calls"] == 7
+    assert res["result"]["rijen"][0]["volledig"]["trades"] >= 1
+
+
+def test_tweet_parser():
+    import tweets
+    p = tweets.parse({"text": "$BTC long gepakt op 68.400, SL 67.200, TP 71k"})
+    assert (p["side"], p["entry"], p["sl"], p["tp"]) == ("buy", 68400, 67200, 71000)
+    p = tweets.parse({"text": "Bitcoin bearish, short vanaf 69,5k stop 70.3k target 66000"})
+    assert (p["side"], p["entry"], p["sl"], p["tp"]) == ("sell", 69500, 70300, 66000)
+    assert tweets.parse({"text": "$ETH long op 2450"})["zekerheid"] == 0

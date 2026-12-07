@@ -116,14 +116,55 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
   </section>
 
   <section class="card full">
-    <h2>Backtest (Deribit-data, huidige instellingen en risico)</h2>
-    <div class="row">Dagen <input id="btDays" type="number" value="60" min="7" max="365">
+    <h2>Backtest <span style="text-transform:none;letter-spacing:0">(Deribit BTC-PERPETUAL · je huidige parameters en risico-instellingen)</span></h2>
+    <div class="row">
+      Timeframe <select id="btTf" class="sel" style="width:auto"></select>
+      Dagen <input id="btDays" type="number" value="90" min="1" max="730">
       Taker % <input id="btTaker" type="number" value="0.05" step="0.005">
       Maker % <input id="btMaker" type="number" value="0" step="0.005">
-      <select id="btWhich" class="sel" style="width:auto"><option value="enabled">Ingeschakelde strategieën</option><option value="all">Alle strategieën vergelijken</option></select>
-      <button id="bBt">Start backtest</button><span id="btStatus" style="color:var(--mut)"></span></div>
+      <select id="btMode" class="sel" style="width:auto">
+        <option value="apart">Elke bron apart</option>
+        <option value="samen">Alles samen (zoals live: 1 positie, eerste signaal wint)</option>
+      </select>
+    </div>
+    <div class="row" style="margin-top:10px" id="btSources"></div>
+    <div class="row" style="margin-top:8px;display:none" id="btEdOpts">
+      <span class="tag" style="background:#3a1f33;color:#ff7bd5">Crypto Ed</span>
+      Stop zonder niveau % <input id="edSl" type="number" value="2" step="0.1">
+      Target zonder niveau % <input id="edTp" type="number" value="4" step="0.1">
+      Max. duur (uur) <input id="edHours" type="number" value="48">
+      Min. zekerheid <select id="edConf" class="sel" style="width:auto"><option value="1">1 – ruim</option><option value="2" selected>2</option><option value="3">3 – streng</option></select>
+    </div>
+    <div class="row" style="margin-top:10px"><button class="go" id="bBt">Start backtest</button><span id="btStatus" style="color:var(--mut)"></span></div>
     <div class="tw" style="margin-top:12px"><table class="bttab" id="btRes"></table></div>
-    <div class="warn">Volledig / 1e helft / 2e helft = netto % na fees. Een strategie is pas interessant als beide helften positief zijn en de profit factor duidelijk boven 1 ligt.</div>
+    <div id="btSrc"></div>
+    <div class="warn">Volledig / 1e helft / 2e helft = netto % na fees. Een strategie is pas interessant als beide helften positief zijn en de profit factor duidelijk boven 1 ligt. Candles worden op de NAS bewaard, een volgende backtest gaat dus sneller.</div>
+    <div id="btTradesWrap" style="display:none;margin-top:16px">
+      <div class="chead"><h2 style="margin:0">Alle trades <span id="btTcount" style="text-transform:none;letter-spacing:0"></span></h2>
+        <div class="row"><select id="btTf2" class="sel" style="width:auto"></select><button id="bCsv">⬇ CSV</button></div></div>
+      <div class="tw" style="max-height:480px"><table class="bttab" id="btTrades"></table></div>
+      <button id="bMore" style="margin-top:8px;display:none">Toon meer</button>
+    </div>
+  </section>
+
+  <section class="card full">
+    <h2>Crypto Ed <span style="text-transform:none;letter-spacing:0" id="edAcc">(X)</span></h2>
+    <div id="edStatus" style="color:var(--mut);font-size:13px;margin-bottom:10px">–</div>
+    <div class="row">
+      <button id="bEdFetch">⬇ Tweets ophalen via X API (365 d)</button>
+      <button id="bEdAn">📊 Analyse (365 d)</button>
+      Min. zekerheid <select id="edConf2" class="sel" style="width:auto"><option value="1">1</option><option value="2" selected>2</option><option value="3">3</option></select>
+      <span id="edJob" style="color:var(--mut)"></span>
+    </div>
+    <details style="margin-top:8px"><summary>Tweets importeren (bestand of plakken)</summary>
+      <div class="warn">JSON (X-archief <code>tweets.js</code> of API), CSV met kolommen <code>datum</code> + <code>tekst</code>, of tekst met per tweet een regel <code>2026-11-02 14:05 tekst…</code>.</div>
+      <div class="row" style="margin-top:6px"><input type="file" id="edFile" accept=".json,.js,.csv,.txt"><button id="bEdFile">Importeer bestand</button></div>
+      <textarea id="edText" rows="5" class="sel" style="margin-top:6px;font-family:inherit" placeholder="2026-11-02 14:05 $BTC long op 68.400, SL 67.200, TP 71k"></textarea>
+      <button id="bEdText" style="margin-top:6px">Importeer tekst</button>
+    </details>
+    <div id="edAnalyse" style="margin-top:12px"></div>
+    <div class="tw" style="margin-top:10px;max-height:480px"><table class="bttab" id="edCalls"></table></div>
+    <div class="warn">De richting en niveaus worden automatisch uit de tekst gehaald (heuristiek). Controleer de kolom "Gebruik" en corrigeer waar nodig: correcties gelden voor de analyse, de backtest en de grafiek.</div>
   </section>
 
   <section class="card full">
@@ -208,6 +249,7 @@ async function loadStatus() {
     $('notifyInfo').textContent = s.notify && s.notify.length ? `· meldingen via ${s.notify.join(' + ')}` : '· meldingen: niet ingesteld (zie README)';
     $('stratSel').innerHTML = STRATS.map(x => `<option value="${x.id}">${x.label}</option>`).join('');
     $('stratSel').value = SEL; buildStrat(); buildForm($('riskForm'), SETTINGS.risk, 'risk');
+    initBtControls(); loadEd();
   }
   renderStats(j.stats); renderRunbar();
   $('mode').textContent = s.mode.toUpperCase() + (s.mode === 'dry' ? ' · papier' : s.mode === 'live' ? ' · ECHT GELD' : ' · nepgeld');
@@ -329,18 +371,100 @@ async function loadSignals() {
   $('signals').innerHTML = t.map(r => `<tr><td>${new Date(r.tijd).toLocaleString('nl-BE')}</td><td>${lab(r.strategie)}</td><td><span class="tag m-${r.modus}" style="border:1px solid">${r.modus}</span></td><td class="${r.side === 'buy' ? 'up' : 'dn'}">${r.side.toUpperCase()}</td><td>${r.prijs}</td><td>${r.sl}</td><td>${r.tp}</td><td>${r.actie}</td></tr>`).join('') || '<tr><td colspan="8" style="color:var(--mut)">Nog geen signalen – die komen enkel bij het sluiten van een 5m-candle</td></tr>';
 }
 
-function renderBt(r) {
-  const pct = v => `<span class="${v >= 0 ? 'up' : 'dn'}">${v > 0 ? '+' : ''}${v}%</span>`;
-  $('btRes').innerHTML = `<thead><tr><th>Strategie (${r.dagen} d)</th><th>Trades</th><th>Winrate</th><th>Profit factor</th><th>Volledig</th><th>1e helft</th><th>2e helft</th><th>Max DD</th><th>Fees</th><th>Zonder fees</th></tr></thead><tbody>` +
-    r.strategieen.map(x => { const v = x.volledig; return `<tr><td>${x.label}</td><td>${v.trades}</td><td>${v['winrate_%']}%</td><td>${v.profit_factor}</td><td>${pct(v['netto_%'])}</td><td>${pct(x.eerste_helft['netto_%'])}</td><td>${pct(x.tweede_helft['netto_%'])}</td><td>${v['max_drawdown_%']}%</td><td>${v['fees_%_van_start']}%</td><td>${pct(x.zonder_fees['netto_%'])}</td></tr>`; }).join('') + '</tbody>';
+// ---------- backtest ----------
+const TFS = [['1', '1m'], ['3', '3m'], ['5', '5m'], ['10', '10m'], ['15', '15m'], ['30', '30m'], ['60', '1u'], ['120', '2u'], ['180', '3u'], ['360', '6u'], ['720', '12u'], ['1D', '1d']];
+const TFMAX = {'1': 60, '3': 180};
+let BT = null, BTSHOW = 200;
+const pctS = v => v == null ? '–' : `<span class="${v >= 0 ? 'up' : 'dn'}">${v > 0 ? '+' : ''}${v}%</span>`;
+const fdt = ms => new Date(ms).toLocaleString('nl-BE', {day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit'});
+function initBtControls() {
+  $('btTf').innerHTML = TFS.map(([v, l]) => `<option value="${v}" ${v === '5' ? 'selected' : ''}>${l}</option>`).join('');
+  $('btTf').onchange = () => { const m = TFMAX[$('btTf').value] || 730; $('btDays').max = m; if (+$('btDays').value > m) $('btDays').value = m; };
+  const src = [...STRATS.map(x => [x.id, x.label, SETTINGS.modes[x.id] !== 'uit']), ['crypto_ed', 'Crypto Ed (X)', false]];
+  $('btSources').innerHTML = 'Bronnen (volgorde = prioriteit bij "samen"): ' + src.map(([id, l, on]) => `<label style="display:flex;gap:5px;align-items:center"><input type="checkbox" data-src="${id}" ${on ? 'checked' : ''}>${l}</label>`).join('');
+  document.querySelector('[data-src=crypto_ed]').onchange = e => $('btEdOpts').style.display = e.target.checked ? 'flex' : 'none';
 }
-
+function renderBt(r) {
+  BT = r; BTSHOW = 200;
+  if (!r.rijen) return;  // resultaat van een oudere versie
+  const tfl = (TFS.find(x => x[0] === r.tf) || [])[1] || r.tf;
+  $('btRes').innerHTML = `<thead><tr><th>${r.mode === 'samen' ? 'Samen' : 'Bron'} · ${tfl} · ${r.dagen} d · ${r.candles} candles</th><th>Trades</th><th>Per week</th><th>Winrate</th><th>Profit factor</th><th>Volledig</th><th>1e helft</th><th>2e helft</th><th>Max DD</th><th>Fees</th><th>Zonder fees</th><th>Gem. duur</th></tr></thead><tbody>` +
+    r.rijen.map(x => { const v = x.volledig; return `<tr><td>${x.label}</td><td><b>${v.trades}</b></td><td>${v.trades_per_week ?? '–'}</td><td>${v['winrate_%']}%</td><td>${v.profit_factor ?? '–'}</td><td>${pctS(v['netto_%'])}</td><td>${pctS(x.eerste_helft['netto_%'])}</td><td>${pctS(x.tweede_helft['netto_%'])}</td><td>${v['max_drawdown_%']}%</td><td>${v['fees_%_van_start']}%</td><td>${pctS(x.zonder_fees['netto_%'])}</td><td>${v.gem_duur_candles} candles</td></tr>`; }).join('') + '</tbody>';
+  const pb = r.rijen.find(x => x.per_bron);
+  $('btSrc').innerHTML = pb ? `<h2 style="margin-top:14px">Bijdrage per bron (samen)</h2><div class="tw"><table class="bttab"><thead><tr><th>Bron</th><th>Trades</th><th>Winrate</th><th>PnL</th><th>Bijdrage</th><th>Signalen gemist (positie open)</th></tr></thead><tbody>` +
+    Object.entries(pb.per_bron).map(([id, v]) => `<tr><td>${r.labels[id] || id}</td><td>${v.trades}</td><td>${v['winrate_%']}%</td><td>${usd(v.pnl_usd, 2)}</td><td>${pctS(v['bijdrage_%'])}</td><td>${v.gemist}</td></tr>`).join('') + '</tbody></table></div>' : '';
+  const pm = r.rijen[0] && r.rijen[0].volledig.per_maand;
+  if (pm && Object.keys(pm).length) $('btSrc').innerHTML += `<div class="warn">Trades per maand${r.rijen.length > 1 ? ' (' + r.rijen[0].label + ')' : ''}: ` + Object.entries(pm).map(([m, n]) => `${m}: <b>${n}</b>`).join(' · ') + '</div>';
+  if (r.crypto_ed_calls != null) $('btSrc').innerHTML += `<div class="warn">Crypto Ed: ${r.crypto_ed_calls} bruikbare calls in de periode.</div>`;
+  $('btTf2').innerHTML = '<option value="">Alle bronnen</option>' + [...new Set(r.trades.map(t => t.bron))].map(b => `<option value="${b}">${r.labels[b] || b}</option>`).join('');
+  $('btTf2').onchange = () => { BTSHOW = 200; renderBtTrades(); };
+  $('btTradesWrap').style.display = r.trades.length ? 'block' : 'none';
+  renderBtTrades();
+}
+function btFiltered() { const f = $('btTf2').value; return BT.trades.filter(t => !f || t.bron === f); }
+function renderBtTrades() {
+  const list = btFiltered(), multi = BT.mode === 'apart' && BT.rijen.length > 1;
+  $('btTcount').textContent = `(${list.length})`;
+  $('btTrades').innerHTML = '<thead><tr><th>#</th><th>Bron</th><th>Kant</th><th>In</th><th>Uit</th><th>Duur</th><th>Entry</th><th>Exit</th><th>SL</th><th>TP</th><th>Reden</th><th>PnL</th><th>PnL %</th></tr></thead><tbody>' +
+    list.slice(0, BTSHOW).map((t, i) => `<tr><td>${i + 1}</td><td>${BT.labels[t.bron] || t.bron}</td><td class="${t.side === 'buy' ? 'up' : 'dn'}">${t.side === 'buy' ? 'LONG' : 'SHORT'}</td><td>${fdt(t.entry_time)}</td><td>${fdt(t.exit_time)}</td><td>${t.bars}</td><td>${t.entry}</td><td>${t.exit}</td><td>${t.sl}</td><td>${t.tp}</td><td>${t.reden}</td><td class="${t.pnl >= 0 ? 'up' : 'dn'}">${t.pnl > 0 ? '+' : ''}${t.pnl.toFixed(2)}</td><td>${pctS(t.pnl_pct)}</td></tr>`).join('') + '</tbody>';
+  $('bMore').style.display = list.length > BTSHOW ? 'inline-block' : 'none';
+}
+$('bMore').onclick = () => { BTSHOW += 500; renderBtTrades(); };
+$('bCsv').onclick = () => {
+  const cols = ['run', 'bron', 'side', 'entry_time', 'exit_time', 'bars', 'entry', 'exit', 'sl', 'tp', 'reden', 'size', 'fee', 'pnl', 'pnl_pct'];
+  const rows = btFiltered().map(t => cols.map(c => c.endsWith('_time') ? new Date(t[c]).toISOString() : t[c]).join(','));
+  const blob = new Blob([cols.join(',') + '\n' + rows.join('\n')], {type: 'text/csv'});
+  const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = `scalpr-backtest-${BT.tf}-${BT.dagen}d.csv`; a.click();
+};
 async function pollBt() {
   const b = await api('/api/backtest');
-  if (b.running) { $('btStatus').textContent = 'bezig… (data ophalen kan een minuut duren)'; setTimeout(pollBt, 3000); return; }
+  if (b.running) { $('btStatus').textContent = 'bezig… ' + (b.progress || ''); $('bBt').disabled = true; setTimeout(pollBt, 2000); return; }
+  $('bBt').disabled = false;
   $('btStatus').textContent = b.error ? 'Fout: ' + b.error : b.result ? 'klaar' : '';
   if (b.result) renderBt(b.result);
 }
+
+// ---------- Crypto Ed ----------
+let ED = null;
+async function loadEd() {
+  const d = await api('/api/tweets?min_conf=' + $('edConf2').value);
+  ED = d; const s = d.status, j = d.job;
+  $('edAcc').textContent = `(@${s.account} op X)`;
+  $('edStatus').innerHTML = s.aantal ? `<b>${s.aantal}</b> tweets bewaard (${new Date(s.van).toLocaleDateString('nl-BE')} – ${new Date(s.tot).toLocaleDateString('nl-BE')})` + (s.laatst_opgehaald ? ` · laatst opgehaald ${new Date(s.laatst_opgehaald).toLocaleString('nl-BE')}` : '') + (s.besteed_usd ? ` · X API-kosten tot nu: $${s.besteed_usd}` : '')
+    : 'Nog geen tweets. ' + (s.x_api ? 'Klik op "Tweets ophalen".' : 'Zet <code>X_BEARER_TOKEN</code> in .env of importeer de tweets hieronder.');
+  $('bEdFetch').disabled = !s.x_api || j.running;
+  $('bEdFetch').title = s.x_api ? `Kost ca. $${s.kost_per_post} per opgehaalde post; reeds bewaarde tweets worden niet opnieuw betaald` : 'X_BEARER_TOKEN ontbreekt in .env';
+  $('bEdAn').disabled = j.running || !s.aantal;
+  $('edJob').textContent = j.running ? 'bezig… ' + (j.progress || '') : j.error ? 'Fout: ' + j.error : j.result && j.result.opgehaald != null ? `${j.result.opgehaald} opgehaald, ${j.result.nieuw} nieuw (≈ $${j.result.kost_usd})` : '';
+  const an = d.analyse, per = {};
+  if (an) {
+    an.per_call.forEach(r => per[r.id] = r);
+    $('edAnalyse').innerHTML = `<b>${an.longs}</b> long- en <b>${an.shorts}</b> short-calls · koersbeweging in de richting van de call: ` +
+      Object.entries(an.samenvatting).sort((x, y) => parseInt(x[0]) - parseInt(y[0])).map(([h, v]) => `na ${h}: <b>${v['juist_%']}%</b> juist, gem. ${pctS(v['gem_%'])} (n=${v.n})`).join(' · ');
+  }
+  const calls = d.calls.filter(c => c.side || c.correctie || c.zekerheid >= 1);
+  $('edCalls').innerHTML = '<thead><tr><th>Datum</th><th style="text-align:left">Tweet</th><th>Richting</th><th>Entry</th><th>SL</th><th>TP</th><th>Zekerheid</th><th>Gebruik</th><th>+1u</th><th>+4u</th><th>+24u</th></tr></thead><tbody>' +
+    calls.slice(0, 400).map(c => { const a = per[c.id] || {}, v = c.correctie || (c.gebruik ? 'auto' : 'auto');
+      return `<tr style="${c.gebruik ? '' : 'opacity:.5'}"><td>${new Date(c.created_at).toLocaleString('nl-BE', {day: '2-digit', month: '2-digit', year: '2-digit', hour: '2-digit', minute: '2-digit'})}</td><td style="text-align:left;white-space:normal;min-width:320px;max-width:520px">${c.text.replace(/</g, '&lt;')}</td>` +
+      `<td class="${c.side === 'buy' ? 'up' : c.side === 'sell' ? 'dn' : ''}">${c.side === 'buy' ? 'LONG' : c.side === 'sell' ? 'SHORT' : '–'}</td><td>${c.entry ?? ''}</td><td>${c.sl ?? ''}</td><td>${c.tp ?? ''}</td><td>${c.zekerheid}${c.update ? ' <span class="tag" title="lijkt een update over een bestaande trade">update</span>' : ''}</td>` +
+      `<td><select class="sel" style="width:auto;padding:3px" data-ov="${c.id}"><option value="" ${!c.correctie ? 'selected' : ''}>auto ${c.gebruik ? '✓' : '✗'}</option><option value="buy" ${c.correctie === 'buy' ? 'selected' : ''}>long</option><option value="sell" ${c.correctie === 'sell' ? 'selected' : ''}>short</option><option value="skip" ${c.correctie === 'skip' ? 'selected' : ''}>negeren</option></select></td>` +
+      `<td>${pctS(a['1u'])}</td><td>${pctS(a['4u'])}</td><td>${pctS(a['24u'])}</td></tr>`; }).join('') + '</tbody>';
+  document.querySelectorAll('[data-ov]').forEach(e => e.onchange = async () => { await post('/api/tweets/override', {id: e.dataset.ov, value: e.value}); loadEd(); });
+  if (j.running) setTimeout(loadEd, 2500);
+}
+$('edConf2').onchange = loadEd;
+$('bEdFetch').onclick = async () => {
+  if (!confirm('Tweets van het voorbije jaar ophalen via de X API?\n\nX rekent ca. $0,005 per opgehaalde post. Reeds bewaarde tweets worden niet opnieuw opgehaald.')) return;
+  try { await post('/api/tweets/fetch', {days: 365}); loadEd(); } catch (e) { alert(e.message); }
+};
+$('bEdAn').onclick = async () => { try { await post('/api/tweets/analyse', {days: 365, min_conf: +$('edConf2').value}); loadEd(); } catch (e) { alert(e.message); } };
+$('bEdText').onclick = async () => { try { const r = await post('/api/tweets/import', {text: $('edText').value}); toast(`${r.gelezen} gelezen, ${r.nieuw} nieuw`); $('edText').value = ''; loadEd(); } catch (e) { toast(e.message, true); } };
+$('bEdFile').onclick = async () => {
+  const f = $('edFile').files[0]; if (!f) return;
+  const fd = new FormData(); fd.append('file', f);
+  const r = await fetch('/api/tweets/import', {method: 'POST', body: fd, headers: {'X-CSRF': CSRF}}); const j = await r.json();
+  if (!r.ok) return toast(j.error, true); toast(`${j.gelezen} gelezen, ${j.nieuw} nieuw`); loadEd();
+};
 
 $('bStart').onclick = async () => {
   const live = $('mode').classList.contains('live');
@@ -377,7 +501,11 @@ $('bReset').onclick = async ev => {
   try { await post('/api/reset-pnl', {archive: true}); tick(); } catch (e) { alert(e.message); }
 };
 $('bBt').onclick = async () => {
-  try { await post('/api/backtest', {days: +$('btDays').value, taker: +$('btTaker').value, maker: +$('btMaker').value, strategy: $('btWhich').value}); pollBt(); }
+  const srcs = [...document.querySelectorAll('[data-src]')].filter(e => e.checked).map(e => e.dataset.src);
+  const body = {tf: $('btTf').value, days: +$('btDays').value, taker: +$('btTaker').value, maker: +$('btMaker').value, mode: $('btMode').value,
+    strategies: srcs.filter(x => x !== 'crypto_ed'), crypto_ed: srcs.includes('crypto_ed'),
+    ed_sl_pct: +$('edSl').value, ed_tp_pct: +$('edTp').value, ed_max_hours: +$('edHours').value, ed_min_conf: +$('edConf').value};
+  try { $('btRes').innerHTML = ''; $('btSrc').innerHTML = ''; $('btTradesWrap').style.display = 'none'; await post('/api/backtest', body); pollBt(); }
   catch (e) { $('btStatus').textContent = e.message; }
 };
 
