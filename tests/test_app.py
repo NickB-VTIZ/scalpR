@@ -189,3 +189,13 @@ def test_live_exit_detection_and_btc_pnl(monkeypatch):
     e.st["price"] *= 1.10                # koers stijgt zonder positie -> geen extra 'winst' in BTC
     e.refresh_account()
     assert abs(e.st["pnl_total_usd"] - before * 1.10) < 1
+
+
+def test_chart_payload():
+    cl, _ = login()
+    deribit.Deribit.candles = lambda self, *a, **k: C
+    server.engine.tick()
+    d = cl.get("/api/chart").get_json()
+    assert len(d["candles"]) == len(C) and set(d["overlays"]) == {"trend_pullback", "vwap_reversion", "bb_squeeze", "ny_orb"}
+    assert all(m["time"] <= d["candles"][-1]["time"] for m in d["markers"])
+    assert cl.get("/static/vendor/lightweight-charts.standalone.production.js").status_code == 200

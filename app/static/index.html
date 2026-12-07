@@ -34,7 +34,13 @@ main{padding:20px;display:grid;align-items:start;gap:16px;grid-template-columns:
 .chart{grid-column:span 8}.side{grid-column:span 4}
 .full{grid-column:1/-1}.half{grid-column:span 6}
 @media(max-width:900px){.chart,.side,.half{grid-column:1/-1}}
-canvas{width:100%;height:340px;display:block}
+#chart{width:100%;height:520px;position:relative}
+.chead{display:flex;justify-content:space-between;align-items:center;gap:10px;flex-wrap:wrap;margin-bottom:10px}
+.ctoggles{display:flex;gap:6px;flex-wrap:wrap}
+.ctoggles label{display:flex;align-items:center;gap:5px;font-size:12px;padding:3px 9px;border:1px solid var(--line);border-radius:99px;cursor:pointer;user-select:none}
+.ctoggles input{display:none}.ctoggles label.off{opacity:.4}
+.ctoggles .sw{width:9px;height:9px;border-radius:50%}
+.cinfo{font-size:12px;color:var(--mut);margin-top:8px;min-height:16px}
 .up{color:var(--up)}.dn{color:var(--dn)}
 .form{display:grid;grid-template-columns:1fr 110px;gap:8px 10px;align-items:center}
 .form input{background:var(--bg);border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:6px 8px;font:inherit;width:100%}
@@ -85,8 +91,9 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
   </section>
 
   <section class="card chart">
-    <h2>5m-grafiek <span style="text-transform:none;letter-spacing:0">· <span style="color:#58a6ff">EMA21</span> · <span style="color:#d29922">EMA50</span> · <span style="color:#a371f7">EMA200</span></span></h2>
-    <canvas id="cv"></canvas>
+    <div class="chead"><h2 style="margin:0">BTC-PERPETUAL · 5m</h2><div id="ctoggles" class="ctoggles"></div></div>
+    <div id="chart"></div>
+    <div id="cinfo" class="cinfo">Scroll = zoomen · slepen = verschuiven · dubbelklik op de tijdas = reset · beweeg over een marker voor details</div>
   </section>
 
   <section class="card side">
@@ -133,6 +140,7 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
     <pre id="logs"></pre>
   </section>
 </main>
+<script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
 <script>
 let CSRF = '', SETTINGS = null, LIMITS = {};
 const $ = id => document.getElementById(id);
@@ -232,34 +240,78 @@ async function loadLogs() {
   if (atBottom) el.scrollTop = el.scrollHeight;
 }
 
+// ---------- interactieve grafiek (TradingView Lightweight Charts) ----------
+const LWC = LightweightCharts, TZ = -new Date().getTimezoneOffset() * 60;   // lokale tijd tonen
+const shiftT = d => d.map(x => ({...x, time: x.time + TZ}));
+let CH = null, CS = null, VOL = null, MARK = null, OVL = {}, PLINES = [], CDATA = null, LASTT = 0;
+const SHOW = (() => { try { return JSON.parse(localStorage.getItem('scalpr_show')) || null; } catch { return null; } })() || {trend_pullback: true, echt: true, volume: true};
+function saveShow() { try { localStorage.setItem('scalpr_show', JSON.stringify(SHOW)); } catch {} }
+
+function initChart() {
+  const el = $('chart');
+  CH = LWC.createChart(el, {
+    autoSize: true,
+    layout: {background: {color: 'transparent'}, textColor: '#8b949e', fontFamily: 'system-ui, sans-serif'},
+    grid: {vertLines: {color: '#1c2129'}, horzLines: {color: '#1c2129'}},
+    rightPriceScale: {borderColor: '#262c36'},
+    timeScale: {borderColor: '#262c36', timeVisible: true, secondsVisible: false, rightOffset: 8},
+    crosshair: {mode: LWC.CrosshairMode.Normal},
+    localization: {locale: 'nl-BE', priceFormatter: p => p.toLocaleString('nl-BE', {minimumFractionDigits: 1, maximumFractionDigits: 1})},
+  });
+  CS = CH.addSeries(LWC.CandlestickSeries, {upColor: '#3fb950', downColor: '#f85149', borderVisible: false, wickUpColor: '#3fb950', wickDownColor: '#f85149'});
+  VOL = CH.addSeries(LWC.HistogramSeries, {priceFormat: {type: 'volume'}, priceScaleId: 'vol', lastValueVisible: false, priceLineVisible: false});
+  CH.priceScale('vol').applyOptions({scaleMargins: {top: 0.88, bottom: 0}});
+  MARK = LWC.createSeriesMarkers(CS, []);
+  CH.subscribeCrosshairMove(p => {
+    if (!CDATA || !p.time) { $('cinfo').textContent = 'Scroll = zoomen · slepen = verschuiven · dubbelklik op de tijdas = reset · beweeg over een marker voor details'; return; }
+    const ms = visibleMarkers().filter(m => m.time === p.time);
+    const c = p.seriesData.get(CS);
+    const d = new Date((p.time - TZ) * 1000).toLocaleString('nl-BE');
+    $('cinfo').innerHTML = `${d}` + (c ? ` · O ${c.open.toFixed(1)} H ${c.high.toFixed(1)} L ${c.low.toFixed(1)} C <b>${c.close.toFixed(1)}</b>` : '') +
+      (ms.length ? ' · ' + ms.map(m => `<span style="color:${m.color}">${m.info}</span>`).join(' · ') : '');
+  });
+}
+
+function buildToggles(d) {
+  const items = [...Object.keys(d.labels).map(id => [id, d.labels[id], d.colors[id]]), ['echt', 'Echte trades', '#fff'], ['volume', 'Volume', '#8b949e']];
+  $('ctoggles').innerHTML = items.map(([id, l, c]) => `<label class="${SHOW[id] ? '' : 'off'}" title="${id === 'echt' || id === 'volume' ? '' : 'Indicatoren, signalen en virtuele posities van deze strategie'}"><input type="checkbox" data-show="${id}" ${SHOW[id] ? 'checked' : ''}><span class="sw" style="background:${c}"></span>${l}</label>`).join('');
+  document.querySelectorAll('[data-show]').forEach(i => i.onchange = () => { SHOW[i.dataset.show] = i.checked; i.parentElement.className = i.checked ? '' : 'off'; saveShow(); applyChart(false); });
+}
+
+const visibleMarkers = () => CDATA.markers.filter(m => SHOW[m.strategy]).map(m => ({...m, time: m.time + TZ}));
+
+function applyChart(full) {
+  const d = CDATA;
+  // candles: eerste keer alles, daarna enkel de laatste candles bijwerken (zoom blijft behouden)
+  const cs = shiftT(d.candles);
+  const last = cs[cs.length - 1], prev = cs[cs.length - 2];
+  if (full || !LASTT || last.time - LASTT > 300 || last.time < LASTT) CS.setData(cs);
+  else { if (last.time > LASTT) CS.update(prev); CS.update(last); }
+  LASTT = last.time;
+  VOL.setData(SHOW.volume ? shiftT(d.volume) : []);
+  // overlays per strategie
+  for (const [sid, lines] of Object.entries(d.overlays)) {
+    OVL[sid] = OVL[sid] || lines.map(l => CH.addSeries(LWC.LineSeries, {color: l.color, lineWidth: 1, lineStyle: l.dashed ? 2 : 0, priceLineVisible: false, lastValueVisible: false, crosshairMarkerVisible: false, title: ''}));
+    lines.forEach((l, i) => OVL[sid][i].setData(SHOW[sid] ? shiftT(l.data) : []));
+  }
+  MARK.setMarkers(visibleMarkers().map(({strategy, info, ...m}) => m));
+  // prijslijnen: echte positie + virtuele posities
+  PLINES.forEach(l => CS.removePriceLine(l)); PLINES = [];
+  for (const l of d.lines || []) {
+    if (l.strategy ? !SHOW[l.strategy] : !SHOW.echt) continue;
+    PLINES.push(CS.createPriceLine({price: l.price, color: l.color, lineWidth: 1, lineStyle: l.dashed ? 2 : 0, axisLabelVisible: true, title: l.title}));
+  }
+}
+
 async function drawChart() {
   const d = await api('/api/chart');
   if (!d.candles) return;
-  const cv = $('cv'), dpr = devicePixelRatio || 1, W = cv.clientWidth, H = cv.clientHeight;
-  cv.width = W * dpr; cv.height = H * dpr;
-  const g = cv.getContext('2d'); g.scale(dpr, dpr); g.clearRect(0, 0, W, H);
-  const C = d.candles, n = C.length, padR = 70;
-  const extra = [d.sl, d.tp, d.entry].filter(Boolean);
-  let lo = Math.min(...C.map(c => c.l), ...extra), hi = Math.max(...C.map(c => c.h), ...extra);
-  const m = (hi - lo) * 0.05; lo -= m; hi += m;
-  const y = v => H - 10 - (v - lo) / (hi - lo) * (H - 20), bw = (W - padR) / n, x = i => i * bw + bw / 2;
-  g.font = '11px system-ui'; g.fillStyle = '#8b949e'; g.strokeStyle = '#21262d';
-  for (let k = 0; k <= 5; k++) { const v = lo + (hi - lo) * k / 5; g.beginPath(); g.moveTo(0, y(v)); g.lineTo(W - padR, y(v)); g.stroke(); g.fillText(v.toFixed(0), W - padR + 6, y(v) + 4); }
-  C.forEach((c, i) => {
-    const col = c.c >= c.o ? '#3fb950' : '#f85149';
-    g.strokeStyle = g.fillStyle = col; g.beginPath(); g.moveTo(x(i), y(c.h)); g.lineTo(x(i), y(c.l)); g.stroke();
-    const top = y(Math.max(c.o, c.c)), h = Math.max(1, Math.abs(y(c.o) - y(c.c)));
-    g.globalAlpha = i === n - 1 ? 0.5 : 1; g.fillRect(x(i) - bw * 0.35, top, bw * 0.7, h); g.globalAlpha = 1;
-  });
-  [['ema_fast', '#58a6ff'], ['ema_slow', '#d29922'], ['ema_trend', '#a371f7']].forEach(([k, col]) => {
-    g.strokeStyle = col; g.lineWidth = 1.5; g.beginPath();
-    d[k].forEach((v, i) => i ? g.lineTo(x(i), y(v)) : g.moveTo(x(i), y(v))); g.stroke(); g.lineWidth = 1;
-  });
-  [[d.entry, '#e6e8eb', 'IN'], [d.sl, '#f85149', 'SL'], [d.tp, '#3fb950', 'TP']].forEach(([v, col, t]) => {
-    if (!v) return; g.setLineDash([5, 4]); g.strokeStyle = col; g.beginPath(); g.moveTo(0, y(v)); g.lineTo(W - padR, y(v)); g.stroke(); g.setLineDash([]);
-    g.fillStyle = col; g.fillText(`${t} ${v}`, W - padR + 6, y(v) - 4);
-  });
-  const last = C[n - 1].c; g.fillStyle = '#f7931a'; g.fillRect(W - padR + 2, y(last) - 8, padR - 4, 16); g.fillStyle = '#111'; g.fillText(last.toFixed(1), W - padR + 6, y(last) + 4);
+  const first = !CH;
+  if (first) initChart();
+  if (first || !CDATA) buildToggles(d);
+  CDATA = d;
+  applyChart(first);
+  if (first) CH.timeScale().setVisibleLogicalRange({from: d.candles.length - 150, to: d.candles.length + 5});
 }
 
 function renderStats(list) {
@@ -330,7 +382,7 @@ $('bBt').onclick = async () => {
 };
 
 async function tick() { try { await loadStatus(); await Promise.all([drawChart(), loadTrades(), loadSignals(), loadLogs()]); } catch (e) { console.error(e); } }
-tick(); pollBt(); setInterval(tick, 10000); addEventListener('resize', drawChart);
+tick(); pollBt(); setInterval(tick, 10000);
 </script>
 </body>
 </html>

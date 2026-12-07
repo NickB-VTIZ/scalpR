@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.4.0
+- Interactieve grafiek met TradingView Lightweight Charts (Apache 2.0, lokaal meegeleverd):
+  zoomen, verschuiven, crosshair met OHLC, volume.
+- Per strategie aan/uit te zetten in de grafiek: indicatoren (EMA's, VWAP, Bollinger, NY-range),
+  signalen, virtuele exits en virtuele posities (entry/SL/TP-lijnen). Echte trades apart.
+
 ## 1.3.0
 - Meerdere strategieën tegelijk: per strategie modus uit / signaal / handelen.
 - Elke ingeschakelde strategie houdt een virtuele positie bij; resultaattabel toont virtueel én echt.

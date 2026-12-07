@@ -71,3 +71,6 @@ Pauze laat een open positie staan, met haar SL/TP-orders nog actief. De noodstop
 ## Data
 `./data/settings.json`, `./data/trades.csv`, `./data/bot.log`. Geen database: het dashboard maakt
 voor deze app geen DB-backup; kopieer `./data` als je de historiek wilt bewaren.
+
+## Licenties
+De grafiek gebruikt [TradingView Lightweight Charts™](https://github.com/tradingview/lightweight-charts) (Apache 2.0), meegeleverd in `app/static/vendor/`.

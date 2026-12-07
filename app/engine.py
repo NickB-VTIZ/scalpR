@@ -20,6 +20,7 @@ from collections import deque
 from dataclasses import asdict
 from datetime import datetime, timezone
 
+import chartdata
 import notify
 import strategies
 from deribit import Deribit, DeribitError
@@ -656,13 +657,22 @@ class Engine:
                 notify.send(f"scalpR: onverwachte fout, bot gepauzeerd: {e!r}")
                 self.stop()
 
-    def chart(self, n=150):
+    def chart(self):
         with self.lock:
-            if not self.ind:
+            candles = list(self.candles)
+            if not candles:
                 return {}
-            c = self.candles[-n:]
-            k = len(self.ind["ef"])
-            sl = slice(max(0, k - n + 1), k)
-            return {"candles": c, "ema_fast": self.ind["ef"][sl], "ema_slow": self.ind["es"][sl],
-                    "ema_trend": self.ind["et"][sl], "sl": self.st["sl"], "tp": self.st["tp"],
-                    "entry": self.st["avg_price"] or None}
+            d = chartdata.build(candles, self.settings, DATA)
+            lines = []
+            if self.st["position_usd"] and self.st["sl"]:
+                ot = self.state.get("open_trade") or {}
+                lines += [{"price": self.st["avg_price"], "color": "#ffffff", "title": f"ECHT {ot.get('label', '')}"},
+                          {"price": self.st["sl"], "color": "#f85149", "title": "ECHT SL"},
+                          {"price": self.st["tp"], "color": "#3fb950", "title": "ECHT TP"}]
+            for sid, v in self.virtual.items():
+                col = chartdata.COLORS.get(sid, "#888")
+                lines += [{"price": v["entry"], "color": col, "title": f"{chartdata.SHORT[sid]} in", "strategy": sid},
+                          {"price": v["sl"], "color": col, "title": f"{chartdata.SHORT[sid]} SL", "strategy": sid, "dashed": True},
+                          {"price": v["tp"], "color": col, "title": f"{chartdata.SHORT[sid]} TP", "strategy": sid, "dashed": True}]
+            d["lines"] = lines
+            return d
