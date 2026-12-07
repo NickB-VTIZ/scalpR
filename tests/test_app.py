@@ -381,3 +381,22 @@ def test_chart_timeframe():
     server.engine.tick()
     assert cl.get("/api/chart?tf=60").get_json()["tf"] == "60"
     assert cl.get("/api/chart?tf=bogus").get_json()["tf"] == "5"
+
+
+def test_liquidation_guard_and_high_limits(monkeypatch):
+    import engine
+    e = server.engine
+    monkeypatch.setattr(engine, "HARD_MAX_LEV", 100.0)
+    monkeypatch.setattr(engine, "HARD_MAX_RISK", 10.0)
+    monkeypatch.setattr(engine, "HARD_MAX_POS", 1e9)
+    r = e.save_settings({"risk": {"max_leverage": 80, "risk_pct": 10, "max_position_usd": 1e8}})["risk"]
+    assert r["max_leverage"] == 50 and r["risk_pct"] == 10          # Deribit-maximum 50x
+    e.paper, e.state["open_trade"] = None, None
+    px = C[-1]["c"]
+    # stop op 5%: 10% risico zou 2x hefboom vragen -> mag; stop 0.2% met 50x -> liquidatie vóór stop -> verkleinen
+    assert e._enter_real("mrc", {"side": "buy", "sl": px * 0.998, "tp": px * 1.01}, px, 10_000, C[-1]["t"]) is None
+    lev = abs(e.paper["size"]) / 10_000
+    liq = 1 / lev - engine.MAINT_MARGIN
+    assert liq > 0.002, "liquidatie moet voorbij de stop liggen"
+    e.flatten("test")
+    e.save_settings({"risk": {"max_leverage": 3, "risk_pct": 0.5, "max_position_usd": 2000}})

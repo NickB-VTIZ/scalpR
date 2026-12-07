@@ -40,6 +40,8 @@ MODE = os.getenv("MODE", "dry").lower()
 HARD_MAX_RISK = float(os.getenv("HARD_MAX_RISK_PCT", "2"))
 HARD_MAX_LEV = float(os.getenv("HARD_MAX_LEVERAGE", "5"))
 HARD_MAX_POS = float(os.getenv("HARD_MAX_POSITION_USD", "10000"))
+DERIBIT_MAX_LEV = 50.0          # BTC-PERPETUAL: maximale hefboom op Deribit
+MAINT_MARGIN = 0.006            # ≈ onderhoudsmarge (benadering) voor de liquidatie-check
 TICK_SECONDS = 15
 TF_MIN = dict(backtest.RESOLUTIONS)   # Deribit-resolutie -> minuten ("1" … "1D")
 OFFER_MINUTES = float(os.getenv("OFFER_MINUTES", "5"))  # zo lang kan je een signaal handmatig nemen
@@ -273,7 +275,7 @@ class Engine:
     def _clamp(self, s):
         r = s["risk"]
         r["risk_pct"] = min(max(float(r["risk_pct"]), 0.05), HARD_MAX_RISK)
-        r["max_leverage"] = min(max(float(r["max_leverage"]), 0.1), HARD_MAX_LEV)
+        r["max_leverage"] = min(max(float(r["max_leverage"]), 0.1), HARD_MAX_LEV, DERIBIT_MAX_LEV)
         r["max_position_usd"] = min(max(float(r["max_position_usd"]), 10), HARD_MAX_POS)
         r["daily_loss_pct"] = min(max(float(r["daily_loss_pct"]), 0.1), 20)
         r["max_trades_day"] = int(min(max(int(r["max_trades_day"]), 0), 100))
@@ -474,10 +476,21 @@ class Engine:
         self.state.update(paper_eq=self.paper_eq, paper=None, open_trade=None)
         self._save_state()
 
+    @staticmethod
+    def safe_leverage(stop_pct):
+        """Hoogste hefboom waarbij de liquidatieprijs nog ruim (25%) voorbij de stop ligt.
+        Liquidatie-afstand ≈ 1/hefboom − onderhoudsmarge."""
+        return 1 / (stop_pct * 1.25 + MAINT_MARGIN)
+
     def _enter_real(self, sid, s, price, eq, candle_t, manual=False):
         r, label = self.settings["risk"], strategies.STRATEGIES[sid]["label"] + (" (handmatig)" if manual else "")
         stop_pct = abs(price - s["sl"]) / price
         usd = min(eq * r["risk_pct"] / 100 / stop_pct, eq * r["max_leverage"], r["max_position_usd"])
+        safe = eq * self.safe_leverage(stop_pct)
+        if usd > safe:
+            log.warning(f"Positie verkleind van ${usd:,.0f} naar ${safe:,.0f}: anders zou de liquidatie vóór "
+                        f"de stop ({stop_pct * 100:.2f}%) liggen")
+            usd = safe
         amount = int(usd // 10 * 10)
         if amount < 10:
             return "positie te klein"

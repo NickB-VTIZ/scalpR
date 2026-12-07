@@ -224,7 +224,7 @@ def run_backtest():
             if with_ed:
                 ext, calls = ed_external(candles, backtest.RESOLUTIONS[tf], body)
             res = backtest.full_run(candles, sources, mode, external=ext, taker=taker, maker=maker,
-                                    risk=r["risk_pct"], max_lev=min(r["max_leverage"], 5.0), days=days)
+                                    risk=r["risk_pct"], max_lev=r["max_leverage"], days=days)
             res.update(dagen=days, tf=tf, mode=mode)
             if with_ed:
                 res["crypto_ed_calls"] = len(calls)

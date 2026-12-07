@@ -1,5 +1,11 @@
 # Changelog
 
+## 1.9.1
+- Grotere posities mogelijk: plafonds blijven in .env (HARD_MAX_RISK_PCT, HARD_MAX_LEVERAGE,
+  HARD_MAX_POSITION_USD), hefboom tot het Deribit-maximum van 50x. Backtest gebruikt je hefboom (niet meer max. 5x).
+- Liquidatie-beveiliging: positie wordt verkleind als de liquidatie anders vóór de stop zou liggen.
+- Risico-samenvatting in de UI: max. verlies per trade, max. positie, liquidatie-afstand.
+
 ## 1.9.0
 - Timeframe per strategie (1m – 1d): elke strategie zoekt signalen en handelt op haar eigen timeframe;
   de engine kijkt elke minuut welke candles gesloten zijn. Tijdstop telt in candles van die timeframe.

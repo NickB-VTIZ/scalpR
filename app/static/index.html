@@ -120,6 +120,7 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
       <div class="form" id="stratForm"></div></details>
     <h2 style="margin-top:16px">Risico</h2>
     <div class="form" id="riskForm"></div>
+    <div class="warn" id="riskSum" style="line-height:1.5"></div>
     <button class="go" id="bSave" style="margin-top:12px;width:100%">Opslaan</button>
     <div class="warn">Wijzigingen gelden meteen voor de monitor en vanaf de volgende candle-close voor nieuwe signalen. De modus (dry/testnet/live) kan enkel in de container-instellingen worden gewijzigd.</div>
   </section>
@@ -249,12 +250,23 @@ function buildStrat() {
   }
 }
 
+const ENVN = {risk_pct: 'HARD_MAX_RISK_PCT', max_leverage: 'HARD_MAX_LEVERAGE', max_position_usd: 'HARD_MAX_POSITION_USD'};
+function riskSummary() {
+  const g = k => +((document.querySelector(`[data-g=risk][data-k=${k}]`) || {}).value || 0);
+  const eq = (ST && ST.equity_usd) || 0, risk = g('risk_pct'), lev = g('max_leverage'), maxp = g('max_position_usd');
+  const maxPos = Math.min(eq * lev, maxp), liq = lev ? Math.max(0, 100 / lev - 0.6) : 0;
+  const el = $('riskSum'); if (!el) return;
+  el.innerHTML = `Met je equity (${usd(eq)}): <b>max. verlies per trade ≈ ${usd(eq * risk / 100)}</b> (als de stop geraakt wordt) · ` +
+    `<b>max. positie ${usd(maxPos)}</b> · bij ${lev}× hefboom ligt de liquidatie ≈ <b>${liq.toFixed(1)}%</b> van je instap. ` +
+    `<span class="${risk > 2 || lev > 10 ? 'dn' : ''}">${risk > 2 || lev > 10 ? 'Agressief: enkele verliestrades op rij kosten snel een groot deel van je rekening.' : ''}</span>` +
+    ` Is de stop te ver voor de hefboom, dan verkleint scalpR de positie zodat de liquidatie altijd voorbij de stop ligt.`;
+}
 function buildForm(el, obj, group) {
   el.innerHTML = '';
   for (const k of Object.keys(LABELS).filter(k => k in obj)) { const v = obj[k];
     const [label, hint] = LABELS[k] || [k];
     const max = group === 'risk' && LIMITS[k] ? ` max="${LIMITS[k]}"` : '';
-    el.insertAdjacentHTML('beforeend', `<label for="f_${k}">${label}</label><input id="f_${k}" data-g="${group}" data-k="${k}" type="number" step="any" value="${v}"${max}>` + (hint ? `<small>${hint}${max ? ' · plafond ' + LIMITS[k] : ''}</small>` : ''));
+    el.insertAdjacentHTML('beforeend', `<label for="f_${k}">${label}</label><input id="f_${k}" data-g="${group}" data-k="${k}" type="number" step="any" value="${v}"${max}>` + (`<small>${hint || ''}${hint && max ? ' · ' : ''}${max ? `plafond ${LIMITS[k]} <span title="Verhoog in .env (${ENVN[k]}) en voer docker compose up -d uit">(.env: ${ENVN[k]})</span>` : ''}</small>`));
   }
 }
 
@@ -269,8 +281,9 @@ async function loadStatus() {
     $('stratSel').innerHTML = STRATS.map(x => `<option value="${x.id}">${x.label}</option>`).join('');
     $('stratSel').value = SEL; buildStrat(); buildForm($('riskForm'), SETTINGS.risk, 'risk');
     initBtControls(); loadEd();
+    $('riskForm').addEventListener('input', riskSummary);
   }
-  renderStats(j.stats); renderRunbar(); setFavicon(Date.now() < FLASHUNTIL); updateTitle();
+  renderStats(j.stats); renderRunbar(); riskSummary(); setFavicon(Date.now() < FLASHUNTIL); updateTitle();
   $('mode').textContent = s.mode.toUpperCase() + (s.mode === 'dry' ? ' · papier' : s.mode === 'live' ? ' · ECHT GELD' : ' · nepgeld');
   $('mode').className = 'badge ' + s.mode;
   $('run').innerHTML = s.running ? '<span class="dot"></span>' + (s.halted_today ? 'GESTOPT VANDAAG' : 'ACTIEF') : 'GEPAUZEERD';
