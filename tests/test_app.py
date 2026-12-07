@@ -178,6 +178,7 @@ def test_live_exit_detection_and_btc_pnl(monkeypatch):
     monkeypatch.setitem(strategies.STRATEGIES["trend_pullback"], "signal",
                         lambda c, i, n, p: {"side": "buy", "sl": c[-1]["c"] * 0.99, "tp": c[-1]["c"] * 1.02})
     e.st["trades_today"] = 0; e.st["halted_today"] = False
+    realized_before = e.st.get("pnl_realized_total", 0)
     e.step(force=True)
     assert e.state["open_trade"] and api.size > 0
     api.size, api.eq_btc = 0, 1.002     # Deribit sluit via TP: +0.002 BTC
@@ -187,9 +188,10 @@ def test_live_exit_detection_and_btc_pnl(monkeypatch):
     assert last["actie"] == "exit" and last["reden"] == "TP"
     assert abs(float(last["pnl_usd"]) - 0.002 * C[-1]["c"]) < 1
     before = e.st["pnl_total_usd"]
-    e.st["price"] *= 1.10                # koers stijgt zonder positie -> geen extra 'winst' in BTC
+    assert abs(before - realized_before - float(last["pnl_usd"])) < 0.01   # echte PnL = gerealiseerde trades
+    e.st["price"] *= 1.10                # koers stijgt zonder positie -> echte PnL blijft gelijk
     e.refresh_account()
-    assert abs(e.st["pnl_total_usd"] - before * 1.10) < 1
+    assert abs(e.st["pnl_total_usd"] - before) < 0.01
 
 
 def test_chart_payload():
@@ -444,3 +446,24 @@ def test_default_risk_4_and_migration():
     server.engine.load_settings()
     assert server.engine.settings["risk"]["risk_pct"] == 3            # daarna blijft je eigen keuze staan
     server.engine.save_settings({"risk": {"risk_pct": 0.5}})
+
+
+def test_real_pnl_from_trades_and_virtual_separate():
+    e = server.engine
+    deribit.Deribit.candles = lambda self, *a, **k: C
+    e.virtual, e.paper = {}, None
+    e.state["open_trade"] = None
+    e.reset_pnl()
+    e.tick()
+    assert e.st["pnl_total_usd"] == 0 and e.st["virt_pnl_total"] == 0
+    px = e.st["price"]
+    e._open_virtual("mrc", {"side": "buy", "sl": px * 0.99, "tp": px * 1.02}, px, C[-1]["t"])
+    e._close_virtual("mrc", px * 1.01, "TP")
+    e.tick()
+    assert e.st["pnl_total_usd"] == 0, "virtuele trades tellen niet mee in de echte PnL"
+    assert e.st["virt_pnl_total"] > 0 and e.st["virt_closed"] == 1
+    assert e._enter_real("mrc", {"side": "buy", "sl": px * 0.99, "tp": px * 1.02}, px, 10_000, C[-1]["t"]) is None
+    e._close_paper(px * 1.005, "TP")
+    e.tick()
+    assert e.st["pnl_total_usd"] > 0 and e.st["real_closed_total"] == 1
+    assert e.st["pnl_today_usd"] == e.st["pnl_total_usd"]

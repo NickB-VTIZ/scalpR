@@ -84,6 +84,7 @@ class Deribit:
         """Positiegrootte in USD: + long, - short, 0 flat."""
         p = self._call("private/get_position",
                        {"instrument_name": instrument}, private=True)
+        self.last_position = p   # bevat o.a. floating_profit_loss (in BTC)
         return p["size"], p.get("average_price") or 0.0
 
     def open_orders(self, instrument):

@@ -1,5 +1,10 @@
 # Changelog
 
+## 1.9.6
+- PnL-kaarten tonen de echte PnL van echte trades: gerealiseerd (journaal) + open positie
+  (testnet/live: floating PnL van Deribit). Virtuele trades staan apart in een eigen kaart.
+- Dagelijkse verliesgrens kijkt naar echte PnL én equity-verandering (de strengste van beide).
+
 ## 1.9.5
 - Grafiek: huidige tijd en aftelling tot de volgende candle (linksboven), plus aftelling onder het
   prijslabel op de rechteras, zoals op TradingView. Volgt de gekozen grafiek-timeframe.

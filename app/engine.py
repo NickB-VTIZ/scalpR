@@ -146,6 +146,28 @@ def _stats(path, baseline_usd):
             for sid, d in stats.items()}
 
 
+def realized(path):
+    """Som van gerealiseerde PnL (exits) in een journaal: (totaal, vandaag, #exits, #exits vandaag).
+    'Vandaag' volgens de lokale tijd van de container (TZ)."""
+    if not os.path.exists(path):
+        return 0.0, 0.0, 0, 0
+    today = datetime.now().astimezone().date()
+    tot = day = 0.0
+    n = nd = 0
+    with open(path) as f:
+        for r in csv.DictReader(f):
+            if r.get("actie") != "exit" or r.get("pnl_usd") in ("", None):
+                continue
+            v = float(r["pnl_usd"])
+            tot += v; n += 1
+            try:
+                if datetime.fromisoformat(r["tijd"]).astimezone().date() == today:
+                    day += v; nd += 1
+            except ValueError:
+                pass
+    return tot, day, n, nd
+
+
 def strategy_stats(baseline_usd):
     """Per strategie: echte trades (trades.csv) en virtuele trades (virtual.csv), sinds laatste reset."""
     real = _stats(TRADES_FILE, baseline_usd)
@@ -423,9 +445,25 @@ class Engine:
             if self.trading() and ot and not size:
                 self._record_live_exit(ot, u, price)
             self._save_state()
+            # open (niet-gerealiseerde) PnL van de echte positie
+            if self.trading():
+                fl = (getattr(self.api, "last_position", None) or {}).get("floating_profit_loss") or 0.0
+                open_pnl = fl * (self.st["price"] or 0) if size else 0.0
+            else:
+                open_pnl = self._paper_unrealized(price)
+            r_tot, r_day, n_tot, n_day = realized(TRADES_FILE)
+            v_tot, v_day, vn_tot, _ = realized(VIRTUAL_FILE)
+            v_open = sum(x["pnl_usd"] for x in self.st.get("virtual", {}).values())
             self.st.update(equity_usd=round(eq, 2), position_usd=size, avg_price=avg,
-                           pnl_today_usd=round((u - self.day_start_u) * conv, 2),
-                           pnl_total_usd=round((u - self.state["baseline_u"]) * conv, 2),
+                           # echte trades: gerealiseerd (journaal sinds reset) + open positie
+                           pnl_today_usd=round(r_day + open_pnl, 2), pnl_total_usd=round(r_tot + open_pnl, 2),
+                           pnl_open_usd=round(open_pnl, 2), pnl_realized_today=round(r_day, 2),
+                           pnl_realized_total=round(r_tot, 2), real_closed_total=n_tot, real_closed_today=n_day,
+                           # virtueel apart
+                           virt_pnl_total=round(v_tot + v_open, 2), virt_realized=round(v_tot, 2),
+                           virt_open_usd=round(v_open, 2), virt_closed=vn_tot, virt_open_n=len(self.virtual),
+                           # equity-verandering vandaag (voor de dagelijkse verliesgrens)
+                           eq_pnl_today_usd=round((u - self.day_start_u) * conv, 2),
                            open_trade=self.state.get("open_trade"))
             if not size:
                 self.st.update(sl=None, tp=None)
@@ -715,7 +753,8 @@ class Engine:
             self._update_virtuals(closed, True)
         eq, size = self.refresh_account()
 
-        if not self.st["halted_today"] and self.st["pnl_today_usd"] < -self.st["day_start_eq"] * r["daily_loss_pct"] / 100:
+        if not self.st["halted_today"] and min(self.st["pnl_today_usd"], self.st.get("eq_pnl_today_usd", 0)) \
+                < -self.st["day_start_eq"] * r["daily_loss_pct"] / 100:
             self.st["halted_today"] = True
             self.flatten("dagelijkse verliesgrens")
             log.warning("Dagelijkse verliesgrens bereikt – geen nieuwe echte trades vandaag.")

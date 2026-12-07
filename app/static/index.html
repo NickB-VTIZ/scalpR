@@ -100,8 +100,9 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
   <section class="kpis">
     <div class="card kpi"><div class="l">Prijs BTC-PERP</div><div class="v" id="kPrice">–</div></div>
     <div class="card kpi"><div class="l">Equity</div><div class="v" id="kEq">–</div></div>
-    <div class="card kpi"><div class="l">PnL vandaag</div><div class="v" id="kPnl">–</div></div>
-    <div class="card kpi"><div class="l" style="display:flex;justify-content:space-between">PnL sinds reset <a href="#" id="bReset" title="PnL resetten" style="color:var(--acc);text-decoration:none">↺ reset</a></div><div class="v" id="kTot">–</div><div id="kSince" style="font-size:11px;color:var(--mut);margin-top:2px"></div></div>
+    <div class="card kpi" title="Echte trades: gerealiseerd vandaag + open positie. Virtuele trades tellen niet mee."><div class="l">Echte PnL vandaag</div><div class="v" id="kPnl">–</div><div id="kPnlSub" style="font-size:11px;color:var(--mut);margin-top:2px"></div></div>
+    <div class="card kpi"><div class="l" style="display:flex;justify-content:space-between">Echte PnL sinds reset <a href="#" id="bReset" title="PnL resetten" style="color:var(--acc);text-decoration:none">↺ reset</a></div><div class="v" id="kTot">–</div><div id="kSince" style="font-size:11px;color:var(--mut);margin-top:2px"></div></div>
+    <div class="card kpi" title="Wat alle strategieën samen virtueel zouden opleveren (geen echte orders)"><div class="l">Virtuele PnL</div><div class="v" id="kVirt" style="opacity:.85">–</div><div id="kVirtSub" style="font-size:11px;color:var(--mut);margin-top:2px"></div></div>
     <div class="card kpi"><div class="l">Positie</div><div class="v" id="kPos">–</div></div>
     <div class="card kpi"><div class="l">Trend · RSI · ATR</div><div class="v" id="kInd" style="font-size:17px">–</div></div>
     <div class="card kpi"><div class="l">Trades vandaag</div><div class="v" id="kTr">–</div></div>
@@ -297,7 +298,12 @@ async function loadStatus() {
   $('kPnl').className = 'v ' + (s.pnl_today_usd >= 0 ? 'up' : 'dn');
   $('kTot').textContent = (s.pnl_total_usd >= 0 ? '+' : '') + usd(s.pnl_total_usd, 2);
   $('kTot').className = 'v ' + (s.pnl_total_usd >= 0 ? 'up' : 'dn');
-  $('kSince').textContent = s.pnl_since ? 'sinds ' + new Date(s.pnl_since).toLocaleString('nl-BE') : '';
+  const sg = v => (v >= 0 ? '+' : '') + usd(v, 2);
+  $('kPnlSub').textContent = `gerealiseerd ${sg(s.pnl_realized_today || 0)} (${s.real_closed_today || 0} trades) · open ${sg(s.pnl_open_usd || 0)}`;
+  $('kVirt').textContent = sg(s.virt_pnl_total || 0);
+  $('kVirt').className = 'v ' + ((s.virt_pnl_total || 0) >= 0 ? 'up' : 'dn');
+  $('kVirtSub').textContent = `${s.virt_closed || 0} gesloten · ${s.virt_open_n || 0} open (${sg(s.virt_open_usd || 0)})`;
+  $('kSince').textContent = (s.pnl_since ? 'sinds ' + new Date(s.pnl_since).toLocaleString('nl-BE') : '') + ` · ${s.real_closed_total || 0} trades`;
   $('kPos').innerHTML = s.position_usd ? `<span class="${s.position_usd > 0 ? 'up' : 'dn'}">${s.position_usd > 0 ? 'LONG' : 'SHORT'} ${usd(Math.abs(s.position_usd))}</span><div style="font-size:12px;color:var(--mut)">${s.open_trade ? s.open_trade.label + ' · ' : ''}@ ${usd(s.avg_price, 1)}${s.mode === 'testnet' ? ' (testnet-koers)' : ''}${s.sl ? ' · SL ' + s.sl + ' · TP ' + s.tp : ''}</div>` : 'flat';
   $('kInd').textContent = `${s.trend ?? '–'} · ${s.rsi ?? '–'} · ${s.atr ?? '–'}`;
   $('kTr').textContent = `${s.trades_today} / ${SETTINGS.risk.max_trades_day}`;
