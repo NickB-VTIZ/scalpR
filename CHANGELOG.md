@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.1
+- Overzicht bovenaan herwerkt in 5 blokken: Markt (prijs + trend/RSI/ATR), Rekening (equity + trades vandaag),
+  Echte PnL (vandaag | sinds reset, elk met gesloten/open), Virtueel en Positie (met instap, mark, stop/target,
+  hefboom/liquidatie en knop "Positie sluiten").
+- FIX: na een PnL-reset toonden de detailregels nog even de oude waarden.
+
 ## 2.3.0
 - Positie-kaart toont de echte positie zoals Deribit: grootte in USD en BTC, instap, mark-prijs,
   PnL (omgerekend tegen de Deribit-markprijs), ROE % (t.o.v. marge, zoals Deribit) én % van je equity,

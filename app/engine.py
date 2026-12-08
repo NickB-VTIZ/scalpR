@@ -261,6 +261,8 @@ class Engine:
             self.state.update(baseline_u=u, baseline_usd=eq, baseline_time=t, paper_eq=self.paper_eq)
             self._save_state()
             self.day_start_u = u
+            self.st.update(pnl_realized_today=0.0, pnl_realized_total=0.0, real_closed_today=0, real_closed_total=0,
+                           virt_pnl_total=0.0, virt_realized=0.0, virt_open_usd=0.0, virt_closed=0, virt_open_n=0)
             self.st.update(day_start_eq=eq, pnl_today_usd=0.0, pnl_total_usd=0.0, pnl_since=t,
                            trades_today=0, halted_today=False, equity_usd=round(eq, 2), virtual={})
             if archive:

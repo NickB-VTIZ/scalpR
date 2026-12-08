@@ -42,8 +42,22 @@ button:hover{border-color:var(--mut)}
 main{padding:20px;display:grid;align-items:start;gap:16px;grid-template-columns:repeat(12,1fr);max-width:1400px;margin:auto}
 .card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:16px}
 .card h2{font-size:13px;text-transform:uppercase;letter-spacing:.05em;color:var(--mut);margin:0 0 12px}
-.kpis{grid-column:1/-1;display:grid;grid-template-columns:repeat(auto-fit,minmax(150px,1fr));gap:12px}
-.kpi .l{color:var(--mut);font-size:12px}.kpi .v{font-size:22px;font-weight:600;margin-top:4px;font-variant-numeric:tabular-nums}
+.kpis{grid-column:1/-1;display:grid;grid-template-columns:1fr 1fr 1.6fr 1fr 2.2fr;gap:12px}
+.kposc .kbig{white-space:nowrap}
+@media(max-width:1200px){.kpis{grid-template-columns:1fr 1fr 1.6fr}.kposc{grid-column:span 2}}
+@media(max-width:700px){.kpis{grid-template-columns:1fr 1fr}.kpnl,.kposc{grid-column:1/-1}}
+.kb{padding:14px 16px}.kh{font-size:11px;text-transform:uppercase;letter-spacing:.06em;color:var(--mut);margin-bottom:6px}
+.kbig{font-size:24px;font-weight:650;font-variant-numeric:tabular-nums;line-height:1.15}
+.ksub{font-size:11px;color:var(--mut);margin-top:2px}.kdet{font-size:12px;color:var(--mut);margin-top:6px;line-height:1.5}
+.kdet b{color:var(--txt);font-weight:600}
+.kcols{display:grid;grid-template-columns:1fr 1fr;gap:14px}.kcols>div+div{border-left:1px solid var(--line);padding-left:14px}
+.krow{display:flex;justify-content:space-between;font-size:12px;color:var(--mut);margin-top:10px;padding-top:8px;border-top:1px solid var(--line)}
+.krow b{color:var(--txt);font-variant-numeric:tabular-nums}
+.chips{display:flex;gap:6px;flex-wrap:wrap;margin-top:10px}.chip{font-size:11px;padding:2px 8px;border-radius:99px;background:#21262d;color:var(--txt)}
+.chip.up{background:rgba(63,185,80,.15);color:var(--up)}.chip.dn{background:rgba(248,81,73,.15);color:var(--dn)}
+.pos-flat{color:var(--mut);font-size:15px;margin-top:6px}
+.pos-grid{display:grid;grid-template-columns:auto 1fr;gap:2px 12px;font-size:12px;margin-top:8px}.pos-grid span{color:var(--mut)}
+.pos-grid b{font-weight:600;font-variant-numeric:tabular-nums}
 .chart{grid-column:span 8}.side{grid-column:span 4}
 .full{grid-column:1/-1}.half{grid-column:span 6}
 @media(max-width:900px){.chart,.side,.half{grid-column:1/-1}}
@@ -99,14 +113,35 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
 <main>
   <div class="err" id="err"></div>
   <section class="kpis">
-    <div class="card kpi"><div class="l">Prijs BTC-PERP</div><div class="v" id="kPrice">–</div></div>
-    <div class="card kpi"><div class="l">Equity</div><div class="v" id="kEq">–</div></div>
-    <div class="card kpi" title="Echte trades: gerealiseerd vandaag + open positie. Virtuele trades tellen niet mee."><div class="l">Echte PnL vandaag</div><div class="v" id="kPnl">–</div><div id="kPnlSub" style="font-size:11px;color:var(--mut);margin-top:2px"></div></div>
-    <div class="card kpi"><div class="l" style="display:flex;justify-content:space-between">Echte PnL sinds reset <a href="#" id="bReset" title="PnL resetten" style="color:var(--acc);text-decoration:none">↺ reset</a></div><div class="v" id="kTot">–</div><div id="kSince" style="font-size:11px;color:var(--mut);margin-top:2px"></div></div>
-    <div class="card kpi" title="Wat alle strategieën samen virtueel zouden opleveren (geen echte orders)"><div class="l">Virtuele PnL</div><div class="v" id="kVirt" style="opacity:.85">–</div><div id="kVirtSub" style="font-size:11px;color:var(--mut);margin-top:2px"></div></div>
-    <div class="card kpi" style="grid-column:span 2"><div class="l">Positie</div><div class="v" id="kPos">–</div></div>
-    <div class="card kpi"><div class="l">Trend · RSI · ATR</div><div class="v" id="kInd" style="font-size:17px">–</div></div>
-    <div class="card kpi"><div class="l">Trades vandaag</div><div class="v" id="kTr">–</div></div>
+    <div class="card kb">
+      <div class="kh">Markt</div>
+      <div class="kbig" id="kPrice">–</div>
+      <div class="ksub">BTC-PERPETUAL</div>
+      <div class="chips" id="kInd"></div>
+    </div>
+    <div class="card kb">
+      <div class="kh">Rekening</div>
+      <div class="kbig" id="kEq">–</div>
+      <div class="ksub">equity</div>
+      <div class="krow"><span>Trades vandaag</span><b id="kTr">–</b></div>
+    </div>
+    <div class="card kb kpnl" title="Enkel echte trades: gerealiseerd + open positie. Virtuele trades tellen niet mee.">
+      <div class="kh" style="display:flex;justify-content:space-between">Echte PnL <a href="#" id="bReset" title="PnL-teller op nul zetten" style="color:var(--acc);text-decoration:none;text-transform:none;letter-spacing:0">↺ reset</a></div>
+      <div class="kcols">
+        <div><div class="ksub">vandaag</div><div class="kbig" id="kPnl">–</div><div class="kdet" id="kPnlSub"></div></div>
+        <div><div class="ksub">sinds reset</div><div class="kbig" id="kTot">–</div><div class="kdet" id="kSince"></div></div>
+      </div>
+    </div>
+    <div class="card kb" title="Wat alle strategieën samen virtueel zouden opleveren (geen echte orders)">
+      <div class="kh">Virtueel</div>
+      <div class="kbig" id="kVirt" style="opacity:.85">–</div>
+      <div class="ksub">alle strategieën, sinds reset</div>
+      <div class="kdet" id="kVirtSub"></div>
+    </div>
+    <div class="card kb kposc">
+      <div class="kh">Positie</div>
+      <div id="kPos">–</div>
+    </div>
   </section>
 
   <section class="card chart">
@@ -313,25 +348,29 @@ async function loadStatus() {
   $('kPrice').textContent = usd(s.price, 1);
   $('kEq').textContent = usd(s.equity_usd, 2);
   $('kPnl').textContent = (s.pnl_today_usd >= 0 ? '+' : '') + usd(s.pnl_today_usd, 2);
-  $('kPnl').className = 'v ' + (s.pnl_today_usd >= 0 ? 'up' : 'dn');
+  $('kPnl').className = 'kbig ' + (s.pnl_today_usd >= 0 ? 'up' : 'dn');
   $('kTot').textContent = (s.pnl_total_usd >= 0 ? '+' : '') + usd(s.pnl_total_usd, 2);
-  $('kTot').className = 'v ' + (s.pnl_total_usd >= 0 ? 'up' : 'dn');
+  $('kTot').className = 'kbig ' + (s.pnl_total_usd >= 0 ? 'up' : 'dn');
   const sg = v => (v >= 0 ? '+' : '') + usd(v, 2);
-  $('kPnlSub').textContent = `gerealiseerd ${sg(s.pnl_realized_today || 0)} (${s.real_closed_today || 0} trades) · open ${sg(s.pnl_open_usd || 0)}`;
+  $('kPnlSub').innerHTML = `gesloten <b>${sg(s.pnl_realized_today || 0)}</b> (${s.real_closed_today || 0})<br>open <b>${sg(s.pnl_open_usd || 0)}</b>`;
   $('kVirt').textContent = sg(s.virt_pnl_total || 0);
-  $('kVirt').className = 'v ' + ((s.virt_pnl_total || 0) >= 0 ? 'up' : 'dn');
-  $('kVirtSub').textContent = `${s.virt_closed || 0} gesloten · ${s.virt_open_n || 0} open (${sg(s.virt_open_usd || 0)})`;
-  $('kSince').textContent = (s.pnl_since ? 'sinds ' + new Date(s.pnl_since).toLocaleString('nl-BE') : '') + ` · ${s.real_closed_total || 0} trades`;
+  $('kVirt').className = 'kbig ' + ((s.virt_pnl_total || 0) >= 0 ? 'up' : 'dn');
+  $('kVirtSub').innerHTML = `<b>${s.virt_closed || 0}</b> gesloten · <b>${s.virt_open_n || 0}</b> open (${sg(s.virt_open_usd || 0)})`;
+  $('kSince').innerHTML = `gesloten <b>${sg(s.pnl_realized_total || 0)}</b> (${s.real_closed_total || 0})<br>${s.pnl_since ? 'sinds ' + new Date(s.pnl_since).toLocaleString('nl-BE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'}) : ''}`;
   const pd = s.position_detail, nf = (v, d = 0) => Number(v).toLocaleString('nl-BE', {minimumFractionDigits: d, maximumFractionDigits: d});
-  $('kPos').innerHTML = pd ? `<button id="bClosePos" style="float:right;padding:3px 9px;font-size:12px" title="Positie + SL/TP-orders sluiten tegen marktprijs; de bot blijft draaien">✕ Sluiten</button>` +
-    `<span class="${pd.size_usd > 0 ? 'up' : 'dn'}">${pd.size_usd > 0 ? 'LONG' : 'SHORT'} ${usd(Math.abs(pd.size_usd))}</span>` +
-    `<div style="font-size:12px;color:var(--mut);line-height:1.5;margin-top:2px">${pd.label ? '<b style="color:var(--txt)">' + pd.label + '</b> · ' : ''}${pd.size_btc != null ? nf(Math.abs(pd.size_btc), 4) + ' BTC · ' : ''}in ${nf(pd.entry, 1)} · mark ${nf(pd.mark, 1)}<br>` +
-    `PnL <b class="${pd.pnl_usd >= 0 ? 'up' : 'dn'}">${pd.pnl_usd >= 0 ? '+' : ''}${usd(pd.pnl_usd, 2)}</b>` +
-    `${pd.roe_pct != null ? ` (<span title="Deribit: PnL t.o.v. de gebruikte marge (ROE)">${pd.roe_pct > 0 ? '+' : ''}${nf(pd.roe_pct, 1)}% ROE</span>` : ' ('}` +
-    `${pd.roe_pct != null ? ' · ' : ''}<span title="PnL t.o.v. je totale equity">${pd.pct_equity > 0 ? '+' : ''}${nf(pd.pct_equity || 0, 2)}% equity</span>)` +
-    `${pd.leverage ? ' · ' + pd.leverage + '×' : ''}${pd.liq ? ' · liq ' + nf(pd.liq) : ''}${pd.sl ? '<br>SL ' + nf(pd.sl, 1) + ' · TP ' + nf(pd.tp, 1) : ''}` +
-    `${s.mode === 'testnet' ? ' <span class="tag">testnet</span>' : s.mode === 'dry' ? ' <span class="tag">papier</span>' : ''}</div>` : 'flat';
-  $('kInd').textContent = `${s.trend ?? '–'} · ${s.rsi ?? '–'} · ${s.atr ?? '–'}`;
+  const sgn = v => (v > 0 ? '+' : v < 0 ? '−' : '');
+  $('kPos').innerHTML = !pd ? `<div class="pos-flat">Geen open positie <span class="tag" style="margin-left:6px">${s.mode}</span></div>` :
+    `<div style="display:flex;justify-content:space-between;align-items:flex-start;gap:8px">` +
+      `<div><span class="kbig ${pd.size_usd > 0 ? 'up' : 'dn'}">${pd.size_usd > 0 ? 'LONG' : 'SHORT'} ${usd(Math.abs(pd.size_usd))}</span>` +
+      `<div class="ksub">${pd.label || ''}${pd.size_btc != null ? ' · ' + nf(Math.abs(pd.size_btc), 4) + ' BTC' : ''}${s.mode !== 'live' ? ' · ' + (s.mode === 'testnet' ? 'testnet' : 'papier') : ''}</div></div>` +
+      `<div style="text-align:right"><div class="kbig ${pd.pnl_usd >= 0 ? 'up' : 'dn'}">${sgn(pd.pnl_usd)}${usd(Math.abs(pd.pnl_usd), 2)}</div>` +
+      `<div class="ksub">${pd.roe_pct != null ? `<span title="Deribit: t.o.v. de gebruikte marge">${sgn(pd.roe_pct)}${nf(Math.abs(pd.roe_pct), 1)}% ROE</span> · ` : ''}<span title="t.o.v. je equity">${sgn(pd.pct_equity)}${nf(Math.abs(pd.pct_equity || 0), 2)}% equity</span></div></div>` +
+    `</div><div class="pos-grid">` +
+      `<span>Instap</span><b>${nf(pd.entry, 1)}</b><span>Mark</span><b>${nf(pd.mark, 1)}</b>` +
+      (pd.sl ? `<span>Stop / target</span><b><span class="dn" style="color:var(--dn)">${nf(pd.sl, 1)}</span> / <span style="color:var(--up)">${nf(pd.tp, 1)}</span></b>` : '') +
+      (pd.leverage || pd.liq ? `<span>Hefboom · liq.</span><b>${pd.leverage ? pd.leverage + '×' : '–'} · ${pd.liq ? nf(pd.liq) : '–'}</b>` : '') +
+    `</div><div style="text-align:right;margin-top:6px"><button id="bClosePos" style="padding:4px 12px;font-size:12px" title="Positie + SL/TP-orders sluiten tegen marktprijs; de bot blijft draaien">✕ Positie sluiten</button></div>`;
+  $('kInd').innerHTML = `<span class="chip ${s.trend === 'op' ? 'up' : s.trend === 'neer' ? 'dn' : ''}">trend ${s.trend === 'op' ? '▲ op' : s.trend === 'neer' ? '▼ neer' : '– geen'}</span><span class="chip">RSI ${s.rsi ?? '–'}</span><span class="chip">ATR ${s.atr ?? '–'}</span>`;
   $('kTr').textContent = `${s.trades_today} / ${SETTINGS.risk.max_trades_day}`;
   $('err').style.display = s.error ? 'block' : 'none';
   $('err').textContent = s.error ? '⚠ ' + s.error : '';
