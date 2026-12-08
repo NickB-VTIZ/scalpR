@@ -6,12 +6,12 @@ from datetime import datetime
 
 import strategies
 import tweets
-from strategies import mrc_prepare, orb_prepare, session_vwap, sq_prepare
+from strategies import bbf_prepare, mrc_prepare, rsi2_prepare, orb_prepare, session_vwap, sq_prepare
 from strategy import ema
 
 COLORS = {"trend_pullback": "#58a6ff", "vwap_reversion": "#e3b341",
-          "bb_squeeze": "#a371f7", "ny_orb": "#39c5cf", "mrc": "#ff9f43", "crypto_ed": "#ff7bd5", "echt": "#ffffff"}
-SHORT = {"trend_pullback": "TR", "vwap_reversion": "VW", "bb_squeeze": "BB", "ny_orb": "ORB", "mrc": "MRC", "crypto_ed": "ED"}
+          "bb_squeeze": "#a371f7", "ny_orb": "#39c5cf", "mrc": "#ff9f43", "rsi2": "#7ee787", "bb_fade": "#f778ba", "crypto_ed": "#ff7bd5", "echt": "#ffffff"}
+SHORT = {"trend_pullback": "TR", "vwap_reversion": "VW", "bb_squeeze": "BB", "ny_orb": "ORB", "mrc": "MRC", "rsi2": "R2", "bb_fade": "BF", "crypto_ed": "ED"}
 
 
 def _line(candles, values):
@@ -64,6 +64,16 @@ def build(candles, settings, data_dir, tf_sec=300):
         {"name": "MRC binnen onder", "color": "rgba(255,159,67,.45)", "data": _line(candles, mr["lo1"]), "dashed": True},
         {"name": "MRC buiten boven", "color": "rgba(248,81,73,.8)", "data": _line(candles, mr["up2"])},
         {"name": "MRC buiten onder", "color": "rgba(63,185,80,.8)", "data": _line(candles, mr["lo2"])},
+    ]
+    # RSI(2): trendfilter-EMA
+    r2 = rsi2_prepare(candles, strategies.make_params("rsi2", settings["params"]["rsi2"]))
+    overlays["rsi2"] = [{"name": "RSI2 trendfilter", "color": "#7ee787", "data": _line(candles, r2["et"])}]
+    # Bollinger-fade: banden
+    bf = bbf_prepare(candles, strategies.make_params("bb_fade", settings["params"]["bb_fade"]))
+    overlays["bb_fade"] = [
+        {"name": "BF boven", "color": "rgba(247,120,186,.8)", "data": _line(candles, bf["up"])},
+        {"name": "BF midden", "color": "rgba(247,120,186,.4)", "data": _line(candles, bf["mid"]), "dashed": True},
+        {"name": "BF onder", "color": "rgba(247,120,186,.8)", "data": _line(candles, bf["lo"])},
     ]
     # NY opening range (met onderbrekingen tussen dagen)
     op = strategies.make_params("ny_orb", settings["params"]["ny_orb"])

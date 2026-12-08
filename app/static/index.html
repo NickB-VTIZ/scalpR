@@ -77,6 +77,7 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
 .mrow{display:flex;align-items:center;justify-content:space-between;gap:8px;padding:6px 0;border-bottom:1px solid var(--line)}
 .mrow select{width:auto;padding:5px 6px}.m-handelen{border-color:#238636!important;color:var(--up)!important}.m-signaal{border-color:#1f6feb!important;color:#58a6ff!important}.m-uit{color:var(--mut)!important}
 .tag{font-size:11px;padding:2px 7px;border-radius:99px;background:#21262d;color:var(--mut)}
+.row input[type=checkbox]{width:auto}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .row input{width:80px;background:var(--bg);border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:6px}
 </style>
@@ -132,6 +133,21 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
   <section class="card full">
     <h2>Resultaat per strategie <span style="text-transform:none;letter-spacing:0">(sinds laatste PnL-reset · virtueel = wat elke strategie zou doen met je echte portfolio, zonder echte orders)</span></h2>
     <div class="tw"><table class="bttab" id="stats"></table></div>
+  </section>
+
+  <section class="card full">
+    <h2>Strategie-zoeker <span style="text-transform:none;letter-spacing:0">(raster van parameters per strategie · optimaliseren op 70% van de periode, beoordelen op de laatste 30%)</span></h2>
+    <div class="row">
+      Timeframes <span id="opTfs" style="display:inline-flex;gap:8px"></span>
+      Dagen <input id="opDays" type="number" value="180" min="14" max="365">
+      Min. winrate % <input id="opWr" type="number" value="60">
+      Min. trades <input id="opMin" type="number" value="20">
+      <button class="go" id="bOpt">🔎 Zoek beste instellingen</button><span id="opStatus" style="color:var(--mut)"></span>
+    </div>
+    <div id="opSum" class="warn"></div>
+    <div class="tw" style="margin-top:10px;max-height:560px"><table class="bttab" id="opRes"></table></div>
+    <label style="font-size:12px;color:var(--mut);display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="opAll"> toon top 40 i.p.v. beste per strategie</label>
+    <div class="warn">"Voldoet" = op de testperiode (data die niet gebruikt werd om te kiezen) een winrate ≥ je minimum én een profit factor &gt; 1, en ook winstgevend op de trainperiode. Een hoge winrate zonder profit factor &gt; 1 verliest geld: de verliezen zijn dan groter dan de winsten.</div>
   </section>
 
   <section class="card full">
@@ -284,7 +300,7 @@ async function loadStatus() {
     $('notifyInfo').textContent = s.notify && s.notify.length ? `· meldingen via ${s.notify.join(' + ')}` : '· meldingen: niet ingesteld (zie README)';
     $('stratSel').innerHTML = STRATS.map(x => `<option value="${x.id}">${x.label}</option>`).join('');
     $('stratSel').value = SEL; buildStrat(); buildForm($('riskForm'), SETTINGS.risk, 'risk');
-    initBtControls(); loadEd();
+    initBtControls(); loadEd(); initOpt(); pollOpt();
     $('riskForm').addEventListener('input', riskSummary);
   }
   renderStats(j.stats); renderRunbar(); riskSummary(); setFavicon(Date.now() < FLASHUNTIL); updateTitle();
@@ -603,6 +619,43 @@ async function pollBt() {
   $('btStatus').textContent = b.error ? 'Fout: ' + b.error : b.result ? 'klaar' : '';
   if (b.result) renderBt(b.result);
 }
+
+// ---------- strategie-zoeker ----------
+let OPTR = null;
+function initOpt() {
+  $('opTfs').innerHTML = [['1', '1m'], ['3', '3m'], ['5', '5m'], ['15', '15m'], ['30', '30m'], ['60', '1u']].map(([v, l]) => `<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-optf="${v}" ${v === '5' || v === '15' ? 'checked' : ''}>${l}</label>`).join('');
+  $('opAll').onchange = () => OPTR && renderOpt(OPTR);
+}
+const fmtParams = p => Object.entries(p).filter(([k]) => !['rsi_short', 'rsi_high'].includes(k)).map(([k, v]) => `${k}=${v}`).join(' · ');
+function renderOpt(r) {
+  OPTR = r;
+  $('opSum').innerHTML = `<b>${r.voldoen}</b> van <b>${r.getest}</b> combinaties voldoen (${r.dagen} dagen; candles: ${Object.entries(r.candles).map(([t, n]) => `${TFLAB[t]} ${n}`).join(', ')}).` +
+    (r.voldoen ? '' : ' <span class="dn">Geen enkele combinatie haalt je minimum-winrate mét winst op de testperiode.</span>');
+  const list = $('opAll').checked ? r.top : r.beste_per_strategie;
+  const st = (x, k) => x[k] == null ? '–' : x[k];
+  $('opRes').innerHTML = '<thead><tr><th>Strategie</th><th>TF</th><th style="text-align:left">Parameters</th><th>Train: trades</th><th>winrate</th><th>PF</th><th>netto</th><th>Test: trades</th><th>winrate</th><th>PF</th><th>netto</th><th>max DD</th><th></th><th></th></tr></thead><tbody>' +
+    list.map((x, i) => `<tr style="${x.voldoet ? '' : 'opacity:.6'}"><td>${x.label}</td><td>${TFLAB[x.tf]}</td><td style="text-align:left;white-space:normal;max-width:320px;font-size:12px">${fmtParams(x.params)}</td>` +
+      `<td>${x.train.trades}</td><td>${x.train.winrate}%</td><td>${st(x.train, 'pf')}</td><td>${pctS(x.train.netto)}</td>` +
+      `<td><b>${x.test.trades}</b></td><td><b class="${x.test.winrate >= r.criteria.min_winrate ? 'up' : ''}">${x.test.winrate}%</b></td><td><b class="${(x.test.pf || 0) > 1 ? 'up' : 'dn'}">${st(x.test, 'pf')}</b></td><td>${pctS(x.test.netto)}</td><td>${x.test.maxdd}%</td>` +
+      `<td>${x.voldoet ? '<span class="tag" style="background:#1a7f37;color:#fff">voldoet</span>' : ''}</td><td><button data-apply="${i}" style="padding:3px 9px" title="Zet deze parameters + timeframe voor deze strategie, modus 'signaal'">Toepassen</button></td></tr>`).join('') + '</tbody>';
+  document.querySelectorAll('[data-apply]').forEach(b => b.onclick = async () => {
+    const x = list[+b.dataset.apply];
+    if (!confirm(`${x.label} instellen op ${TFLAB[x.tf]} met:\n${fmtParams(x.params)}\n\nModus wordt "signaal" (geen echte orders). Zet ze zelf op "handelen" als je wilt.`)) return;
+    try { SETTINGS = await post('/api/optimize/apply', {strategie: x.strategie, tf: x.tf, params: x.volledige_params, mode: 'signaal'}); buildModes(); buildStrat(); toast(`✓ ${x.label} ingesteld (${TFLAB[x.tf]}, signaal)`); }
+    catch (e) { toast(e.message, true); }
+  });
+}
+async function pollOpt() {
+  const o = await api('/api/optimize');
+  if (o.running) { $('opStatus').textContent = 'bezig… ' + (o.progress || ''); $('bOpt').disabled = true; setTimeout(pollOpt, 2000); return; }
+  $('bOpt').disabled = false; $('opStatus').textContent = o.error ? 'Fout: ' + o.error : o.result ? 'klaar' : '';
+  if (o.result) renderOpt(o.result);
+}
+$('bOpt').onclick = async () => {
+  const tfs = [...document.querySelectorAll('[data-optf]')].filter(e => e.checked).map(e => e.dataset.optf);
+  try { const r = await post('/api/optimize', {tfs, days: +$('opDays').value, min_winrate: +$('opWr').value, min_trades: +$('opMin').value, taker: +$('btTaker').value, maker: +$('btMaker').value});
+    $('opStatus').textContent = `${r.combinaties} combinaties…`; pollOpt(); } catch (e) { $('opStatus').textContent = e.message; }
+};
 
 // ---------- Crypto Ed ----------
 let ED = null;

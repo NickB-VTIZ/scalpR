@@ -99,7 +99,7 @@ def run_steps(a=260, b=400):
 def test_modes_and_reset_pnl():
     cl, csrf = login()
     j = cl.get("/api/status").get_json()
-    assert {s["id"] for s in j["strategies"]} >= {"trend_pullback", "vwap_reversion", "bb_squeeze", "mrc", "ny_orb"}
+    assert {s["id"] for s in j["strategies"]} >= {"trend_pullback", "vwap_reversion", "bb_squeeze", "mrc", "rsi2", "bb_fade", "ny_orb"}
     r = cl.post("/api/settings", json={"modes": {"bb_squeeze": "handelen", "ny_orb": "uit", "x": "handelen"},
                                        "params": {"bb_squeeze": {"tp_r": 3}}}, headers={"X-CSRF": csrf}).get_json()
     assert r["modes"]["bb_squeeze"] == "handelen" and r["modes"]["ny_orb"] == "uit" and "x" not in r["modes"]
@@ -199,7 +199,7 @@ def test_chart_payload():
     deribit.Deribit.candles = lambda self, *a, **k: C
     server.engine.tick()
     d = cl.get("/api/chart").get_json()
-    assert len(d["candles"]) == len(C) and set(d["overlays"]) == {"trend_pullback", "vwap_reversion", "bb_squeeze", "mrc", "ny_orb"}
+    assert len(d["candles"]) == len(C) and set(d["overlays"]) == {"trend_pullback", "vwap_reversion", "bb_squeeze", "mrc", "rsi2", "bb_fade", "ny_orb"}
     assert all(m["time"] <= d["candles"][-1]["time"] for m in d["markers"])
     assert cl.get("/static/vendor/lightweight-charts.standalone.production.js").status_code == 200
 
@@ -467,3 +467,24 @@ def test_real_pnl_from_trades_and_virtual_separate():
     e.tick()
     assert e.st["pnl_total_usd"] > 0 and e.st["real_closed_total"] == 1
     assert e.st["pnl_today_usd"] == e.st["pnl_total_usd"]
+
+
+def test_optimizer_endpoint_and_apply(monkeypatch):
+    import backtest as bt
+    import optimize
+    cl, csrf = login()
+    deribit.Deribit.candles = lambda self, *a, **k: C
+    monkeypatch.setattr(bt.time, "sleep", lambda s: None)
+    monkeypatch.setattr(optimize, "GRIDS", {"rsi2": {"rsi_low": [10], "tp_atr": [0.5, 1.0]}, "bb_fade": {"bb_std": [2.0]}})
+    r = cl.post("/api/optimize", json={"tfs": ["5"], "days": 14, "min_trades": 1}, headers={"X-CSRF": csrf})
+    assert r.status_code == 200, r.get_json()
+    o = _wait(cl, "/api/optimize")
+    assert o["error"] is None, o["error"]
+    res = o["result"]
+    assert res["getest"] == 3 and len(res["beste_per_strategie"]) == 2
+    x = res["top"][0]
+    s = cl.post("/api/optimize/apply", json={"strategie": x["strategie"], "tf": "15", "params": x["volledige_params"],
+                                             "mode": "signaal"}, headers={"X-CSRF": csrf}).get_json()
+    assert s["tf"][x["strategie"]] == "15" and s["modes"][x["strategie"]] == "signaal"
+    for k, v in x["params"].items():
+        assert s["params"][x["strategie"]][k] == v

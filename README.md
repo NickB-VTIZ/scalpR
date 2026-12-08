@@ -43,6 +43,8 @@ Tests lokaal: `pip install -r requirements.txt pytest && pytest -q tests`
 | VWAP-reversion | Terug naar de dag-VWAP na een overdreven uitschieter, alleen in een zijwaartse markt |
 | Bollinger-squeeze breakout | Uitbraak met volume na een periode van lage volatiliteit |
 | Mean Reversion Channel | Terug naar het gemiddelde nadat de koers buiten het buitenkanaal (SuperSmoother ± π × gem. range) ging en weer binnen sluit |
+| RSI(2) dip-koper | Korte, scherpe dip (RSI(2) < 10) kopen in een stijgende markt; kleine target, ruimere stop |
+| Bollinger-fade | Terug binnen de 2,5σ-band in een vlakke markt, richting middenband |
 | NY opening-range breakout | Uitbraak uit de range van de eerste 30 min na 9:30 New York |
 
 Per strategie kies je een **timeframe** (1m – 1d) en een modus:
@@ -67,6 +69,12 @@ Vergelijk de strategieën eerst met de backtest ("Alle strategieën vergelijken"
 - Candles worden bewaard in `./data/cache`, volgende backtests halen enkel het ontbrekende op.
 - Let op: de strategieparameters (bv. "tijdstop in candles") gelden per candle van de gekozen timeframe.
   De NY opening-range breakout is bedoeld voor timeframes tot 30m.
+
+## Strategie-zoeker
+Test per strategie een raster van parameters (o.a. target/stop) op echte Deribit-data, voor de gekozen
+timeframes (standaard 5m en 15m, 180 dagen). Er wordt geoptimaliseerd op de eerste 70% en beoordeeld op de
+laatste 30% (walk-forward). "Voldoet" = test-winrate ≥ minimum én profit factor > 1 op train en test.
+Met "Toepassen" worden parameters + timeframe ingesteld (modus "signaal").
 
 ## Crypto Ed (X)
 Tweets van @Crypto_Ed_NL als extra signaalbron (analyse, backtest, grafiek – nog niet live).

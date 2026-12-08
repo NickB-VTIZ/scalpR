@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.0.0
+- Strategie-zoeker: raster van parameters per strategie op echte data (5m/15m/…), walk-forward
+  (70% train / 30% test), filter op winrate en profit factor, "Toepassen" met één klik.
+- Nieuwe strategieën gericht op hoge winrate: RSI(2) dip-koper (Connors-stijl, trendfilter)
+  en Bollinger-fade. Beide standaard op "signaal".
+
 ## 1.9.6
 - PnL-kaarten tonen de echte PnL van echte trades: gerealiseerd (journaal) + open positie
   (testnet/live: floating PnL van Deribit). Virtuele trades staan apart in een eigen kaart.

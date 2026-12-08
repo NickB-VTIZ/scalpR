@@ -282,6 +282,81 @@ def mrc_signal(candles, ind, i, p):
     return None
 
 
+# ---------------- 6. RSI(2) mean reversion met trendfilter (Connors-stijl) ----------------
+@dataclass
+class Rsi2Params:
+    trend_len: int = P(200, "Trendfilter EMA-lengte")
+    rsi_len: int = P(2, "RSI-lengte")
+    rsi_low: float = P(10.0, "Long als RSI onder")
+    rsi_high: float = P(90.0, "Short als RSI boven")
+    atr_len: int = P(14, "ATR-lengte")
+    tp_atr: float = P(0.8, "Target (× ATR) – klein = hogere winrate")
+    sl_atr: float = P(2.0, "Stop (× ATR) – ruim = hogere winrate")
+    min_atr_pct: float = P(0.05, "Min. ATR (% prijs)")
+    max_bars: int = P(12, "Tijdstop (candles)")
+
+
+def rsi2_prepare(candles, p):
+    closes = [c["c"] for c in candles]
+    return {"et": ema(closes, p.trend_len), "rsi": rsi(closes, p.rsi_len), "atr": atr(candles, p.atr_len)}
+
+
+def rsi2_signal(candles, ind, i, p):
+    """Koop een korte dip in een stijgende markt (en omgekeerd). Kleine target, ruime stop."""
+    if i < p.trend_len:
+        return None
+    c, a = candles[i]["c"], ind["atr"][i]
+    if a / c * 100 < p.min_atr_pct:
+        return None
+    r = ind["rsi"][i]
+    if c > ind["et"][i] and r < p.rsi_low:
+        return {"side": "buy", "sl": c - p.sl_atr * a, "tp": c + p.tp_atr * a}
+    if c < ind["et"][i] and r > p.rsi_high:
+        return {"side": "sell", "sl": c + p.sl_atr * a, "tp": c - p.tp_atr * a}
+    return None
+
+
+# ---------------- 7. Bollinger-fade (terug naar binnen de banden) ----------------
+@dataclass
+class BbFadeParams:
+    bb_len: int = P(20, "Bollinger-lengte")
+    bb_std: float = P(2.5, "Bollinger-standaardafwijking")
+    trend_len: int = P(50, "Trendhelling EMA-lengte")
+    slope_len: int = P(12, "Trendhelling over (candles)")
+    max_slope_atr: float = P(2.0, "Max. trendhelling (× ATR)")
+    atr_len: int = P(14, "ATR-lengte")
+    tp_atr: float = P(1.0, "Target max. (× ATR, richting middenband)")
+    sl_atr: float = P(2.0, "Stop (× ATR)")
+    min_atr_pct: float = P(0.05, "Min. ATR (% prijs)")
+    max_bars: int = P(12, "Tijdstop (candles)")
+
+
+def bbf_prepare(candles, p):
+    closes = [c["c"] for c in candles]
+    mid = sma(closes, p.bb_len)
+    sd = stdev(closes, p.bb_len, mid)
+    return {"mid": mid, "up": [m + p.bb_std * x for m, x in zip(mid, sd)],
+            "lo": [m - p.bb_std * x for m, x in zip(mid, sd)],
+            "et": ema(closes, p.trend_len), "atr": atr(candles, p.atr_len)}
+
+
+def bbf_signal(candles, ind, i, p):
+    """Vorige candle sloot buiten de band, deze sluit er weer binnen; enkel in een vlakke markt."""
+    if i < max(p.bb_len, p.trend_len) + p.slope_len:
+        return None
+    c, pc, a = candles[i]["c"], candles[i - 1]["c"], ind["atr"][i]
+    if a / c * 100 < p.min_atr_pct:
+        return None
+    if abs(ind["et"][i] - ind["et"][i - p.slope_len]) / a > p.max_slope_atr:
+        return None
+    mid = ind["mid"][i]
+    if pc < ind["lo"][i - 1] and c > ind["lo"][i] and mid > c:
+        return {"side": "buy", "sl": c - p.sl_atr * a, "tp": min(mid, c + p.tp_atr * a)}
+    if pc > ind["up"][i - 1] and c < ind["up"][i] and mid < c:
+        return {"side": "sell", "sl": c + p.sl_atr * a, "tp": max(mid, c - p.tp_atr * a)}
+    return None
+
+
 # ---------------- register ----------------
 TREND_LABELS = {
     "ema_fast": "EMA snel", "ema_slow": "EMA traag", "ema_trend": "EMA trend", "rsi_len": "RSI-lengte",
@@ -311,6 +386,18 @@ STRATEGIES = {
         "description": "Kanaal rond een SuperSmoother-gemiddelde (binnen- en buitenkanaal, cf. MRC op TradingView). "
                        "Instap wanneer de koers terug binnen het buitenkanaal sluit; target richting het gemiddelde.",
         "params": MrcParams, "prepare": mrc_prepare, "signal": mrc_signal,
+    },
+    "rsi2": {
+        "label": "RSI(2) dip-koper",
+        "description": "Connors-stijl: koop een korte, scherpe dip (RSI(2) < 10) in een stijgende markt (boven EMA200), "
+                       "short het omgekeerde. Kleine target en ruimere stop: hoge winrate, maar een verlies weegt zwaarder.",
+        "params": Rsi2Params, "prepare": rsi2_prepare, "signal": rsi2_signal,
+    },
+    "bb_fade": {
+        "label": "Bollinger-fade",
+        "description": "Koers sloot buiten de Bollinger-band (2,5σ) en sluit er weer binnen, in een vlakke markt: "
+                       "terug richting middenband. Kleine target, ruimere stop.",
+        "params": BbFadeParams, "prepare": bbf_prepare, "signal": bbf_signal,
     },
     "ny_orb": {
         "label": "NY opening-range breakout",

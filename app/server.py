@@ -13,6 +13,7 @@ from werkzeug.middleware.proxy_fix import ProxyFix
 import backtest
 import strategies
 import tweets
+import optimize
 import engine as engine_mod
 from engine import LOG_BUFFER, MODE, TICK_SECONDS, Engine, read_signals, read_trades, setup_logging, strategy_stats
 
@@ -244,6 +245,63 @@ def run_backtest():
 @auth
 def backtest_result():
     return jsonify(backtest_state)
+
+
+# ---------- strategie-zoeker ----------
+opt_state = {"running": False, "progress": None, "result": None, "error": None}
+
+
+@app.post("/api/optimize")
+@auth
+def run_optimize():
+    if opt_state["running"] or backtest_state["running"]:
+        return jsonify(error="er loopt al een backtest of zoektocht"), 409
+    b = request.get_json(force=True)
+    tfs = [t for t in b.get("tfs", ["5", "15"]) if t in backtest.RESOLUTIONS] or ["5", "15"]
+    days = int(min(max(int(b.get("days", 180)), 14), 365))
+    names = [n for n in b.get("strategies", list(optimize.GRIDS)) if n in optimize.GRIDS]
+
+    def job():
+        opt_state.update(running=True, result=None, error=None, progress="start")
+        try:
+            data = {}
+            for tf in tfs:
+                data[tf] = backtest.fetch(min(days, backtest.max_days(tf)), tf, cache_dir=CACHE_DIR,
+                                          progress=lambda m, tf=tf: opt_state.update(progress=f"{tf}: {m}"))
+            r = engine.settings["risk"]
+            res = optimize.run(data, engine.settings["params"], risk=r["risk_pct"], max_lev=r["max_leverage"],
+                               taker=float(b.get("taker", 0.05)), maker=float(b.get("maker", 0.0)),
+                               min_winrate=float(b.get("min_winrate", 60)), min_trades=int(b.get("min_trades", 20)),
+                               strategies=names, progress=lambda m: opt_state.update(progress=m))
+            res.update(dagen=days, tfs=tfs, candles={tf: len(c) for tf, c in data.items()})
+            opt_state["result"] = res
+        except Exception as e:
+            log.exception("optimize")
+            opt_state["error"] = str(e)
+        finally:
+            opt_state.update(running=False, progress=None)
+
+    threading.Thread(target=job, daemon=True).start()
+    return jsonify(ok=True, combinaties=optimize.count() * len(tfs))
+
+
+@app.get("/api/optimize")
+@auth
+def optimize_result():
+    return jsonify(opt_state)
+
+
+@app.post("/api/optimize/apply")
+@auth
+def optimize_apply():
+    b = request.get_json(force=True)
+    sid, tf = b.get("strategie"), str(b.get("tf"))
+    if sid not in strategies.STRATEGIES or tf not in backtest.RESOLUTIONS:
+        return jsonify(error="ongeldige strategie of timeframe"), 400
+    new = {"params": {sid: b.get("params", {})}, "tf": {sid: tf}}
+    if b.get("mode") in ("signaal", "handelen"):
+        new["modes"] = {sid: b["mode"]}
+    return jsonify(engine.save_settings(new))
 
 
 # ---------- Crypto Ed (tweets) ----------
