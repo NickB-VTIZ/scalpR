@@ -1,7 +1,7 @@
 """Register van 5m-strategieën. Elke strategie levert per GESLOTEN candle None of
 {"side": "buy"|"sell", "sl": prijs, "tp": prijs}.
 
-Nieuwe strategie toevoegen: maak een Params-dataclass (met max_bars + min_atr_pct),
+Nieuwe strategie toevoegen: maak een Params-dataclass (met min_atr_pct),
 een prepare()- en signal()-functie en zet ze in STRATEGIES.
 """
 import math
@@ -77,7 +77,6 @@ class VwapParams:
     slope_len: int = P(12, "Trendhelling over (candles)")
     max_slope_atr: float = P(1.5, "Max. trendhelling EMA50 (× ATR)")
     min_atr_pct: float = P(0.08, "Min. ATR (% prijs)")
-    max_bars: int = P(12, "Tijdstop (candles)")
 
 
 def vwap_prepare(candles, p):
@@ -118,7 +117,6 @@ class SqueezeParams:
     max_sl_atr: float = P(2.0, "Max. stopafstand (× ATR)")
     tp_r: float = P(2.0, "Target (× risico)")
     min_atr_pct: float = P(0.06, "Min. ATR (% prijs)")
-    max_bars: int = P(18, "Tijdstop (candles)")
 
 
 def sq_prepare(candles, p):
@@ -168,7 +166,6 @@ class OrbParams:
     tp_r: float = P(2.0, "Target (× risico)")
     atr_len: int = P(14, "ATR-lengte")
     min_atr_pct: float = P(0.05, "Min. ATR (% prijs)")
-    max_bars: int = P(36, "Tijdstop (candles)")
 
 
 def _ny(t_ms):
@@ -238,7 +235,6 @@ class MrcParams:
     max_tp_atr: float = P(2.5, "Target max. (× ATR)")
     min_tp_atr: float = P(1.0, "Min. afstand tot target (× ATR)")
     min_atr_pct: float = P(0.06, "Min. ATR (% prijs)")
-    max_bars: int = P(36, "Tijdstop (candles)")
 
 
 def mrc_prepare(candles, p):
@@ -293,7 +289,6 @@ class Rsi2Params:
     tp_atr: float = P(0.8, "Target (× ATR) – klein = hogere winrate")
     sl_atr: float = P(2.0, "Stop (× ATR) – ruim = hogere winrate")
     min_atr_pct: float = P(0.05, "Min. ATR (% prijs)")
-    max_bars: int = P(12, "Tijdstop (candles)")
 
 
 def rsi2_prepare(candles, p):
@@ -328,7 +323,6 @@ class BbFadeParams:
     tp_atr: float = P(1.0, "Target max. (× ATR, richting middenband)")
     sl_atr: float = P(2.0, "Stop (× ATR)")
     min_atr_pct: float = P(0.05, "Min. ATR (% prijs)")
-    max_bars: int = P(12, "Tijdstop (candles)")
 
 
 def bbf_prepare(candles, p):
@@ -362,7 +356,6 @@ TREND_LABELS = {
     "ema_fast": "EMA snel", "ema_slow": "EMA traag", "ema_trend": "EMA trend", "rsi_len": "RSI-lengte",
     "rsi_long": "RSI long-drempel", "rsi_short": "RSI short-drempel", "atr_len": "ATR-lengte",
     "sl_atr": "Stop (× ATR)", "tp_atr": "Target (× ATR)", "min_atr_pct": "Min. ATR (% prijs)",
-    "max_bars": "Tijdstop (candles)",
 }
 
 STRATEGIES = {

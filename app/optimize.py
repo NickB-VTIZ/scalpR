@@ -30,9 +30,6 @@ LINKED = {"rsi_long": ("rsi_short", lambda v: 100 - v), "rsi_low": ("rsi_high", 
 
 def combos(sid, extended=True):
     grid = dict(GRIDS.get(sid, {}))
-    if extended:   # ook de tijdstop variëren: half, standaard, dubbel
-        d = next(f.default for f in fields(STRATEGIES[sid]["params"]) if f.name == "max_bars")
-        grid["max_bars"] = sorted({max(3, d // 2), d, d * 2})
     keys = list(grid)
     for vals in itertools.product(*[grid[k] for k in keys]):
         d = dict(zip(keys, vals))
@@ -83,7 +80,7 @@ def run(candles_by_tf, base_params, risk=0.5, max_lev=5.0, taker=0.05, maker=0.0
         cut = int(len(candles) * split)
         p = make_params(sid, {**base_params.get(sid, {}), **combo})
         sig = backtest.precompute(candles, [(sid, p)])[sid]
-        mb = {sid: p.max_bars}
+        mb = None
         tr = backtest.simulate(candles[:cut], [sid], {sid: sig[:cut]}, mb, **kw)
         te = backtest.simulate(candles[cut:], [sid], {sid: sig[cut:]}, mb, **kw)
         a, b = _stats(tr), _stats(te)

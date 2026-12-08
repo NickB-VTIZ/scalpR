@@ -22,7 +22,6 @@ class Params:
     sl_atr: float = 1.5         # stop = 1.5 x ATR
     tp_atr: float = 2.5         # target = 2.5 x ATR
     min_atr_pct: float = 0.10   # sla over als ATR < 0.10% van de prijs
-    max_bars: int = 18          # tijdstop: 18 x 5m = 1,5 uur
 
 
 def ema(values, n):

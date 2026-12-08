@@ -7,7 +7,7 @@
   * Deribit kent per account één nettopositie op BTC-PERPETUAL. Daarom is er maximaal één
     ECHTE positie tegelijk: het eerste signaal van een strategie op "handelen" opent ze.
 - Signalen worden enkel bevestigd bij het sluiten van een 5m-candle (geen 'repainting').
-  Daarnaast is er elke 15 s een monitor-tick: stops/targets/tijdstop, account, en een
+  Daarnaast is er elke 15 s een monitor-tick: stops/targets, account, en een
   voorbeeld van signalen die zich in de lopende candle aan het vormen zijn.
 """
 import csv
@@ -403,6 +403,15 @@ class Engine:
         self.st.update(running=False, next_check=None, started_at=None)
         log.info("Engine gepauzeerd (echte positie blijft staan met haar SL/TP)")
 
+    def close_position(self):
+        """Echte positie (en haar SL/TP-orders) handmatig sluiten, zonder de bot te pauzeren."""
+        with self.cycle:
+            if not (self.st["position_usd"] or self.paper or self.state.get("open_trade")):
+                raise RuntimeError("er staat geen positie open")
+            self.flatten("handmatig gesloten")
+            self.refresh_account()
+        log.info("Positie handmatig gesloten via de UI")
+
     def panic(self):
         self.stop()
         try:
@@ -649,8 +658,6 @@ class Engine:
                 px, why = price, "SL"          # vangnet: koers staat al voorbij de stop
             if px is not None:
                 self._close_virtual(sid, px, why)
-            elif time.time() - v["entry_time"] > self.params(sid).max_bars * v.get("tf_min", 5) * 60:
-                self._close_virtual(sid, price, "tijdstop")   # virtueel: ook als de bot gepauzeerd is
         out = {}
         for sid, v in self.virtual.items():
             d = 1 if v["side"] == "buy" else -1
@@ -731,9 +738,7 @@ class Engine:
             self._update_virtuals(candles, running)
         eq, size = self.refresh_account()
         ot = self.state.get("open_trade")
-        if running and size and ot:
-            if time.time() - ot["entry_time"] > self.params(ot["strategy"]).max_bars * ot.get("tf_min", 5) * 60:
-                self.flatten("tijdstop")
+        # geen tijdstop: een positie sluit enkel op SL, TP of handmatig
         # voorbeeld: signalen die zich in de lopende candle vormen (niet verhandeld)
         forming = []
         if running:

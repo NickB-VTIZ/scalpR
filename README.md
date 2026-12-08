@@ -67,8 +67,7 @@ Vergelijk de strategieën eerst met de backtest ("Alle strategieën vergelijken"
   met bijdrage per bron en hoeveel signalen wegvielen omdat er al een positie openstond.
 - Aantal trades, trades per week en per maand, en een volledige tradelijst (filter per bron, CSV-export).
 - Candles worden bewaard in `./data/cache`, volgende backtests halen enkel het ontbrekende op.
-- Let op: de strategieparameters (bv. "tijdstop in candles") gelden per candle van de gekozen timeframe.
-  De NY opening-range breakout is bedoeld voor timeframes tot 30m.
+- De NY opening-range breakout is bedoeld voor timeframes tot 30m.
 
 ## Strategie-zoeker
 Test per strategie een raster van parameters (o.a. target/stop) op echte Deribit-data, voor de gekozen
@@ -82,12 +81,16 @@ Tweets van @Crypto_Ed_NL als extra signaalbron (analyse, backtest, grafiek – n
   (pay-per-use); bewaarde tweets worden niet opnieuw opgehaald.
 - Of importeer zelf: X-archief (`tweets.js`), CSV (`datum`,`tekst`) of tekstregels `YYYY-MM-DD HH:MM tekst`.
 - Een NL/EN-parser haalt richting (long/short) en niveaus (entry, SL, TP) uit de tekst. Controleer en corrigeer
-  in de lijst; zonder niveau gebruikt de backtest de ingestelde stop/target-% en maximale duur.
+  in de lijst; zonder niveau gebruikt de backtest de ingestelde stop/target-%.
 - Analyse: hoe vaak bewoog BTC 1u / 4u / 24u na de call in de aangegeven richting.
 
 ## Meldingen
 Zet `TELEGRAM_BOT_TOKEN` + `TELEGRAM_CHAT_ID` en/of `NTFY_URL` in `.env` (daarna `docker compose up -d`).
 Je krijgt dan een bericht bij elk signaal, elke echte entry/exit, en bij fouten of de dagelijkse verliesgrens.
+
+## Posities
+Een positie (echt of virtueel) sluit **enkel** op de stop, het target of handmatig (✕ Sluiten bij Positie,
+of de noodstop). Er is geen tijdstop.
 
 ## Interface
 Live prijs, equity, PnL, positie met SL/TP · 5m-grafiek met EMA 21/50/200 · start / pauze / **noodstop**

@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.2.0
+- Tijdstop volledig verwijderd (live, virtueel, backtest, strategie-zoeker, Crypto Ed): een positie sluit
+  enkel op SL, TP of handmatig. In de backtest worden posities die aan het einde van de data nog openstaan
+  afgesloten als "EINDE".
+- Nieuwe knop "✕ Sluiten" bij de positie: echte positie + SL/TP-orders sluiten zonder de bot te pauzeren.
+
 ## 2.1.0
 - Strategie-zoeker: doel kiezen (hoogste profit factor – standaard –, netto of winrate). Profit factor
   wordt beoordeeld als de zwakste van train én test (consistentie). Tijdstop wordt mee gevarieerd

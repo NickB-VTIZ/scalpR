@@ -150,6 +150,16 @@ def stop():
     return jsonify(ok=True)
 
 
+@app.post("/api/close-position")
+@auth
+def close_position():
+    try:
+        engine.close_position()
+        return jsonify(ok=True)
+    except Exception as e:
+        return jsonify(error=str(e)), 400
+
+
 @app.post("/api/panic")
 @auth
 def panic():
@@ -193,7 +203,7 @@ tweet_state = {"running": False, "progress": None, "result": None, "error": None
 def ed_external(candles, tf_min, body):
     calls = [c for c in tweets.calls(min_conf=int(body.get("ed_min_conf", 2))) if c["gebruik"]]
     sig = backtest.external_signals(candles, calls, tf_min, float(body.get("ed_sl_pct", 2.0)),
-                                    float(body.get("ed_tp_pct", 4.0)), float(body.get("ed_max_hours", 48)))
+                                    float(body.get("ed_tp_pct", 4.0)))
     return {**ED, "signals": sig}, calls
 
 

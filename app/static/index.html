@@ -118,7 +118,7 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
   <section class="card side">
     <h2>Strategieën</h2>
     <div id="modes"></div>
-    <div class="warn" style="margin-top:6px">Per strategie: timeframe + modus. Uit = niets · Signaal = melden + virtuele positie · Handelen = ook echte orders (max. 1 echte positie tegelijk; eerste signaal wint). Een hogere timeframe (1u, 4u…) vangt langere trends; de tijdstop in de parameters telt in candles van die timeframe.</div>
+    <div class="warn" style="margin-top:6px">Per strategie: timeframe + modus. Uit = niets · Signaal = melden + virtuele positie · Handelen = ook echte orders (max. 1 echte positie tegelijk; eerste signaal wint). Een hogere timeframe (1u, 3u…) vangt langere trends. Posities sluiten enkel op stop, target of handmatig.</div>
     <div class="row" style="margin-top:8px"><button id="bResetStrat" title="Alle strategie-parameters en timeframes terug naar standaard (modi blijven)">↺ Standaard strategieën</button><button id="bResetRisk" title="Risico-instellingen terug naar standaard">↺ Standaard risico</button></div>
     <details style="margin-top:6px"><summary>Parameters bewerken</summary>
       <select id="stratSel" class="sel"></select>
@@ -170,7 +170,6 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
       <span class="tag" style="background:#3a1f33;color:#ff7bd5">Crypto Ed</span>
       Stop zonder niveau % <input id="edSl" type="number" value="2" step="0.1">
       Target zonder niveau % <input id="edTp" type="number" value="4" step="0.1">
-      Max. duur (uur) <input id="edHours" type="number" value="48">
       Min. zekerheid <select id="edConf" class="sel" style="width:auto"><option value="1">1 – ruim</option><option value="2" selected>2</option><option value="3">3 – streng</option></select>
     </div>
     <div class="row" style="margin-top:10px"><button class="go" id="bBt">Start backtest</button><span id="btStatus" style="color:var(--mut)"></span></div>
@@ -323,7 +322,7 @@ async function loadStatus() {
   $('kVirt').className = 'v ' + ((s.virt_pnl_total || 0) >= 0 ? 'up' : 'dn');
   $('kVirtSub').textContent = `${s.virt_closed || 0} gesloten · ${s.virt_open_n || 0} open (${sg(s.virt_open_usd || 0)})`;
   $('kSince').textContent = (s.pnl_since ? 'sinds ' + new Date(s.pnl_since).toLocaleString('nl-BE') : '') + ` · ${s.real_closed_total || 0} trades`;
-  $('kPos').innerHTML = s.position_usd ? `<span class="${s.position_usd > 0 ? 'up' : 'dn'}">${s.position_usd > 0 ? 'LONG' : 'SHORT'} ${usd(Math.abs(s.position_usd))}</span><div style="font-size:12px;color:var(--mut)">${s.open_trade ? s.open_trade.label + ' · ' : ''}@ ${usd(s.avg_price, 1)}${s.mode === 'testnet' ? ' (testnet-koers)' : ''}${s.sl ? ' · SL ' + s.sl + ' · TP ' + s.tp : ''}</div>` : 'flat';
+  $('kPos').innerHTML = (s.position_usd ? `<button id="bClosePos" style="float:right;padding:3px 9px;font-size:12px" title="Positie + SL/TP-orders sluiten tegen marktprijs; de bot blijft draaien">✕ Sluiten</button>` : '') + (s.position_usd ? `<span class="${s.position_usd > 0 ? 'up' : 'dn'}">${s.position_usd > 0 ? 'LONG' : 'SHORT'} ${usd(Math.abs(s.position_usd))}</span><div style="font-size:12px;color:var(--mut)">${s.open_trade ? s.open_trade.label + ' · ' : ''}@ ${usd(s.avg_price, 1)}${s.mode === 'testnet' ? ' (testnet-koers)' : ''}${s.sl ? ' · SL ' + s.sl + ' · TP ' + s.tp : ''}</div>` : 'flat';
   $('kInd').textContent = `${s.trend ?? '–'} · ${s.rsi ?? '–'} · ${s.atr ?? '–'}`;
   $('kTr').textContent = `${s.trades_today} / ${SETTINGS.risk.max_trades_day}`;
   $('err').style.display = s.error ? 'block' : 'none';
@@ -727,6 +726,12 @@ $('bStart').onclick = async () => {
   loadStatus();
 };
 $('bStop').onclick = async () => { await post('/api/stop'); toast('⏸ Bot gepauzeerd'); loadStatus(); };
+document.addEventListener('click', async ev => {
+  if (ev.target.id !== 'bClosePos') return;
+  const live = ST.mode === 'live';
+  if (!confirm(`${live ? '⚠️ ECHT GELD\n\n' : ''}Positie sluiten tegen marktprijs en de SL/TP-orders annuleren?\nDe bot blijft gewoon draaien.`)) return;
+  try { await post('/api/close-position'); toast('✓ Positie gesloten'); tick(); } catch (e) { toast('Sluiten mislukt: ' + e.message, true); }
+});
 $('bPanic').onclick = async () => {
   if (!confirm('Open positie sluiten tegen marktprijs, alle orders annuleren en engine pauzeren?')) return;
   try { await post('/api/panic'); alert('Alles gesloten en gepauzeerd.'); } catch (e) { alert('NOODSTOP MISLUKT: ' + e.message + '\nSluit je positie manueel op Deribit!'); }
@@ -761,7 +766,7 @@ $('bBt').onclick = async () => {
   const srcs = [...document.querySelectorAll('[data-src]')].filter(e => e.checked).map(e => e.dataset.src);
   const body = {tf: $('btTf').value, days: +$('btDays').value, taker: +$('btTaker').value, maker: +$('btMaker').value, mode: $('btMode').value,
     strategies: srcs.filter(x => x !== 'crypto_ed'), crypto_ed: srcs.includes('crypto_ed'),
-    ed_sl_pct: +$('edSl').value, ed_tp_pct: +$('edTp').value, ed_max_hours: +$('edHours').value, ed_min_conf: +$('edConf').value};
+    ed_sl_pct: +$('edSl').value, ed_tp_pct: +$('edTp').value, ed_min_conf: +$('edConf').value};
   try { $('btRes').innerHTML = ''; $('btSrc').innerHTML = ''; $('btTradesWrap').style.display = 'none'; await post('/api/backtest', body); pollBt(); }
   catch (e) { $('btStatus').textContent = e.message; }
 };

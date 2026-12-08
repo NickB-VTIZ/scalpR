@@ -481,7 +481,7 @@ def test_optimizer_endpoint_and_apply(monkeypatch):
     o = _wait(cl, "/api/optimize")
     assert o["error"] is None, o["error"]
     res = o["result"]
-    assert res["getest"] == 3 * 3 and len(res["beste_per_strategie"]) == 2   # ×3 tijdstop-varianten
+    assert res["getest"] == 3 and len(res["beste_per_strategie"]) == 2
     x = res["top"][0]
     s = cl.post("/api/optimize/apply", json={"strategie": x["strategie"], "tf": "15", "params": x["volledige_params"],
                                              "mode": "signaal"}, headers={"X-CSRF": csrf}).get_json()
@@ -511,9 +511,39 @@ def test_reset_settings_and_apply_all(monkeypatch):
     cl.post("/api/optimize", json={"tfs": ["5"], "days": 14, "min_trades": 1, "min_winrate": 0, "doel": "pf"},
             headers={"X-CSRF": csrf})
     res = _wait(cl, "/api/optimize")["result"]
-    assert res["criteria"]["doel"] == "pf" and res["getest"] == 4 * 3
+    assert res["criteria"]["doel"] == "pf" and res["getest"] == 4
     if res["aanbevolen"]:
         j = cl.post("/api/optimize/apply_all", json={}, headers={"X-CSRF": csrf}).get_json()
         best = res["aanbevolen"][0]
         assert j["settings"]["params"]["rsi2"]["tp_atr"] == best["params"]["tp_atr"]
     e.reset_settings("all")
+
+
+def test_no_time_stop_and_manual_close():
+    import dataclasses
+    import strategies
+    for k, v in strategies.STRATEGIES.items():
+        assert "max_bars" not in {f.name for f in dataclasses.fields(v["params"])}, k
+    e = server.engine
+    deribit.Deribit.candles = lambda self, *a, **k: C
+    e.virtual, e.paper = {}, None
+    e.state["open_trade"] = None
+    px = C[-1]["c"]
+    e.tick()
+    # virtuele positie die al 'dagen' openstaat blijft open zolang SL/TP niet geraakt is
+    e.virtual["mrc"] = {"side": "buy", "entry": px, "sl": px * 0.5, "tp": px * 2, "size": 1000,
+                        "entry_time": time.time() - 30 * 86400, "entry_candle": C[-1]["t"], "tf_min": 5, "eq": 10_000}
+    e.st["running"] = True
+    e.tick()
+    assert "mrc" in e.virtual
+    e.virtual = {}
+    # echte (papieren) positie blijft open, en kan handmatig gesloten worden
+    assert e._enter_real("mrc", {"side": "buy", "sl": px * 0.5, "tp": px * 2}, px, 10_000, C[-1]["t"]) is None
+    e.state["open_trade"]["entry_time"] -= 30 * 86400
+    e.tick()
+    assert e.paper
+    cl, csrf = login()
+    assert cl.post("/api/close-position", headers={"X-CSRF": csrf}).status_code == 200
+    assert not e.paper and e.state["open_trade"] is None
+    assert cl.post("/api/close-position", headers={"X-CSRF": csrf}).status_code == 400
+    e.st["running"] = False

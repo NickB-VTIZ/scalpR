@@ -84,7 +84,7 @@ def precompute(candles, sources):
     return out
 
 
-def external_signals(candles, calls, tf_minutes, sl_pct=2.0, tp_pct=4.0, max_hours=48):
+def external_signals(candles, calls, tf_minutes, sl_pct=2.0, tp_pct=4.0):
     """Zet externe calls [{t, side, sl?, tp?}] om naar signalen op de candle vóór de call.
     Instap op de open van de eerste candle die na de call start."""
     sig = [None] * len(candles)
@@ -92,7 +92,6 @@ def external_signals(candles, calls, tf_minutes, sl_pct=2.0, tp_pct=4.0, max_hou
         return sig
     times = [c["t"] for c in candles]
     import bisect
-    max_bars = max(1, math.ceil(max_hours * 60 / tf_minutes))
     for call in calls:
         j = bisect.bisect_left(times, call["t"])    # eerste candle die start op/na de call
         i = j - 1
@@ -106,15 +105,15 @@ def external_signals(candles, calls, tf_minutes, sl_pct=2.0, tp_pct=4.0, max_hou
         if not tp or (tp <= px if long else tp >= px) or abs(tp - px) / px > 0.5:
             tp = px * (1 + tp_pct / 100) if long else px * (1 - tp_pct / 100)
         if sig[i] is None:
-            sig[i] = {"side": call["side"], "sl": sl, "tp": tp, "max_bars": max_bars,
-                      "ref": call.get("id")}
+            sig[i] = {"side": call["side"], "sl": sl, "tp": tp, "ref": call.get("id")}
     return sig
 
 
-def simulate(candles, order, signals, max_bars, taker=0.05, maker=0.0, slip=0.01, risk=0.5,
+def simulate(candles, order, signals, max_bars=None, taker=0.05, maker=0.0, slip=0.01, risk=0.5,
              max_lev=5.0, start_equity=10_000.0, tp_is_maker=True):
     """order: bronnen in prioriteitsvolgorde; signals: {bron: [signaal/None]};
-    max_bars: {bron: int}. Eén positie tegelijk."""
+    Eén positie tegelijk; een positie sluit enkel op SL of TP (of aan het einde van de data).
+    max_bars wordt niet meer gebruikt (geen tijdstop) en blijft enkel voor compatibiliteit."""
     eq, peak, maxdd, fees_total = start_equity, start_equity, 0.0, 0.0
     trades, pos, i = [], None, 0
     skipped = {s: 0 for s in order}   # signalen die wegvielen omdat er al een positie open stond
@@ -133,8 +132,7 @@ def simulate(candles, order, signals, max_bars, taker=0.05, maker=0.0, slip=0.01
                 stop_pct = abs(entry - s["sl"]) / entry
                 size = min(eq * risk / 100 / stop_pct, eq * max_lev)
                 pos = {**s, "src": src, "entry": entry, "size": size, "bar": i + 1,
-                       "fee": size * taker / 100, "eq_before": eq,
-                       "mb": s.get("max_bars") or max_bars[src]}
+                       "fee": size * taker / 100, "eq_before": eq}
                 break
             if pos is None:
                 i += 1
@@ -151,14 +149,13 @@ def simulate(candles, order, signals, max_bars, taker=0.05, maker=0.0, slip=0.01
         long = pos["side"] == "buy"
         hit_sl = c["l"] <= pos["sl"] if long else c["h"] >= pos["sl"]
         hit_tp = c["h"] >= pos["tp"] if long else c["l"] <= pos["tp"]
-        timed = i - pos["bar"] >= pos["mb"]
         exitp, why, xfee = None, None, taker
         if hit_sl:
             exitp = pos["sl"] * (1 - slip / 100 if long else 1 + slip / 100); why = "SL"
         elif hit_tp:
             exitp = pos["tp"]; why = "TP"; xfee = maker if tp_is_maker else taker
-        elif timed or i == n - 2:
-            exitp = c["c"]; why = "TIME" if timed else "EINDE"
+        elif i == n - 2:
+            exitp = c["c"]; why = "EINDE"   # positie nog open aan het einde van de data
         if exitp:
             ret = (exitp - pos["entry"]) / pos["entry"] * (1 if long else -1)
             fee = pos["fee"] + pos["size"] * xfee / 100
@@ -195,7 +192,7 @@ def summarize(sim, days=None):
         "netto_%": round((sim["eq"] / start - 1) * 100, 2),
         "max_drawdown_%": round(sim["maxdd"], 2),
         "fees_%_van_start": round(sim["fees"] / start * 100, 2),
-        "exits": {k: sum(1 for t in trades if t["reden"] == k) for k in ("TP", "SL", "TIME", "EINDE")},
+        "exits": {k: sum(1 for t in trades if t["reden"] == k) for k in ("TP", "SL", "EINDE")},
         "per_maand": dict(sorted(per_month.items())),
         "gem_duur_candles": round(sum(t["bars"] for t in trades) / len(trades), 1) if trades else 0,
     }
@@ -221,11 +218,11 @@ def run(candles, p, taker=0.05, maker=0.0, slip=0.01, risk=0.5, start_equity=10_
         tp_is_maker=True, strategy=DEFAULT):
     """Eén strategie (compatibel met eerdere versies)."""
     sig = precompute(candles, [(strategy, p)])
-    sim = simulate(candles, [strategy], sig, {strategy: p.max_bars}, taker, maker, slip, risk,
+    sim = simulate(candles, [strategy], sig, None, taker, maker, slip, risk,
                    5.0, start_equity, tp_is_maker)
     s = summarize(sim)
     return {k: s[k] for k in ("trades", "winrate_%", "profit_factor", "netto_%", "max_drawdown_%",
-                              "fees_%_van_start")} | {"exits": {k: s["exits"][k] for k in ("TP", "SL", "TIME")}}
+                              "fees_%_van_start")} | {"exits": {k: s["exits"][k] for k in ("TP", "SL", "EINDE")}}
 
 
 def full_run(candles, sources, mode="apart", external=None, taker=0.05, maker=0.0, slip=0.01,
@@ -233,11 +230,10 @@ def full_run(candles, sources, mode="apart", external=None, taker=0.05, maker=0.
     """sources: [(id, params)] in prioriteitsvolgorde. external: {"id","label","signals"} of None.
     mode: "apart" (elke bron afzonderlijk) of "samen" (één positie tegelijk, eerste signaal wint)."""
     sig = precompute(candles, sources)
-    mb = {sid: p.max_bars for sid, p in sources}
+    mb = None
     order = [sid for sid, _ in sources]
     if external:
         sig[external["id"]] = external["signals"]
-        mb[external["id"]] = 1
         order.append(external["id"])
     half = len(candles) // 2
     kw = dict(taker=taker, maker=maker, slip=slip, risk=risk, max_lev=max_lev)
