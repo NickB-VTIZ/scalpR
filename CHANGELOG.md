@@ -1,5 +1,11 @@
 # Changelog
 
+## 2.3.0
+- Positie-kaart toont de echte positie zoals Deribit: grootte in USD en BTC, instap, mark-prijs,
+  PnL (omgerekend tegen de Deribit-markprijs), ROE % (t.o.v. marge, zoals Deribit) én % van je equity,
+  hefboom en liquidatieprijs, plus welke strategie de positie opende.
+- Resultaattabel: nieuwe kolom "Open echte positie", los van de virtuele positie.
+
 ## 2.2.1
 - FIX: interface bleef leeg door een syntaxfout in de JavaScript (v2.2.0). Test toegevoegd die de JS controleert.
 

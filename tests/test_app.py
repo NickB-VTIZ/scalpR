@@ -562,3 +562,27 @@ def test_frontend_js_parses():
         r = subprocess.run([node, "-e", "new Function(require('fs').readFileSync(0,'utf8'))"], input=js,
                            capture_output=True, text=True)
         assert r.returncode == 0, r.stderr[-500:]
+
+
+def test_position_detail_matches_deribit(monkeypatch):
+    import engine
+
+    class FakeApi:
+        last_position = {"size": 270, "average_price": 47658.0, "mark_price": 47584.3, "size_currency": 0.0057,
+                         "floating_profit_loss": -0.0000088, "initial_margin": 0.000114,
+                         "estimated_liquidation_price": 32000.0, "leverage": 50}
+        def equity_btc(self): return 0.0019
+        def position(self, inst): return 270, 47658.0
+
+    monkeypatch.setattr(engine, "MODE", "testnet")
+    e = server.engine
+    monkeypatch.setattr(e, "api", FakeApi())
+    e.state["open_trade"] = {"strategy": "rsi2", "label": "RSI(2) dip-koper (handmatig)", "side": "buy", "amount": 270,
+                             "entry_time": time.time(), "entry": 47658.0, "u_before": 0.0019, "tf_min": 5}
+    e.st["price"] = 47600.0
+    e.refresh_account()
+    pd = e.st["position_detail"]
+    assert pd["strategy"] == "rsi2" and pd["mark"] == 47584.3 and pd["liq"] == 32000.0
+    assert abs(pd["pnl_usd"] - (-0.0000088 * 47584.3)) < 0.01          # zoals Deribit: −$0,42
+    assert abs(pd["roe_pct"] - (-0.0000088 / 0.000114 * 100)) < 0.01   # −7,7% ROE
+    e.state["open_trade"] = None

@@ -471,11 +471,30 @@ class Engine:
                 self._record_live_exit(ot, u, price)
             self._save_state()
             # open (niet-gerealiseerde) PnL van de echte positie
+            ot = self.state.get("open_trade") or {}
+            detail = None
             if self.trading():
-                fl = (getattr(self.api, "last_position", None) or {}).get("floating_profit_loss") or 0.0
-                open_pnl = fl * (self.st["price"] or 0) if size else 0.0
+                lp = (getattr(self.api, "last_position", None) or {}) if size else {}
+                mark = lp.get("mark_price") or price or 0
+                fl = lp.get("floating_profit_loss") or 0.0                   # BTC
+                im = lp.get("initial_margin") or 0.0                          # BTC
+                open_pnl = fl * mark if size else 0.0                         # zoals Deribit het toont
+                if size:
+                    detail = {"bron": "deribit", "size_usd": size, "size_btc": lp.get("size_currency"),
+                              "entry": round(avg, 1), "mark": round(mark, 1), "pnl_usd": round(open_pnl, 2),
+                              "roe_pct": round(fl / im * 100, 2) if im else None,
+                              "liq": lp.get("estimated_liquidation_price"), "leverage": lp.get("leverage")}
             else:
                 open_pnl = self._paper_unrealized(price)
+                if size:
+                    detail = {"bron": "papier", "size_usd": size, "size_btc": round(abs(size) / price, 4) if price else None,
+                              "entry": round(avg, 1), "mark": round(price, 1), "pnl_usd": round(open_pnl, 2),
+                              "roe_pct": None, "liq": None, "leverage": None}
+            if detail:
+                detail.update(strategy=ot.get("strategy"), label=ot.get("label"),
+                              pct_equity=round(open_pnl / eq * 100, 2) if eq else None,
+                              sl=self.st.get("sl"), tp=self.st.get("tp"))
+            self.st["position_detail"] = detail
             r_tot, r_day, n_tot, n_day = realized(TRADES_FILE)
             v_tot, v_day, vn_tot, _ = realized(VIRTUAL_FILE)
             v_open = sum(x["pnl_usd"] for x in self.st.get("virtual", {}).values())
