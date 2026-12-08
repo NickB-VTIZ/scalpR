@@ -57,7 +57,7 @@ het eerste bevestigde signaal van een strategie op "handelen" opent ze. De tabel
 toont virtuele en echte resultaten naast elkaar.
 
 Signalen worden bevestigd bij het sluiten van een candle van de gekozen timeframe (de engine kijkt elke minuut). Daarnaast volgt een monitor elke 15 s de markt
-(stops/targets/tijdstop en signalen "in vorming").
+(stops/targets en signalen "in vorming").
 
 Vergelijk de strategieën eerst met de backtest ("Alle strategieën vergelijken").
 
