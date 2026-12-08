@@ -586,3 +586,10 @@ def test_position_detail_matches_deribit(monkeypatch):
     assert abs(pd["pnl_usd"] - (-0.0000088 * 47584.3)) < 0.01          # zoals Deribit: −$0,42
     assert abs(pd["roe_pct"] - (-0.0000088 / 0.000114 * 100)) < 0.01   # −7,7% ROE
     e.state["open_trade"] = None
+
+
+def test_equity_btc_in_status():
+    e = server.engine
+    deribit.Deribit.candles = lambda self, *a, **k: C
+    e.tick()
+    assert abs(e.st["equity_btc"] - e.st["equity_usd"] / e.st["price"]) < 1e-5

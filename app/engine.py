@@ -500,6 +500,7 @@ class Engine:
             r_tot, r_day, n_tot, n_day = realized(TRADES_FILE)
             v_tot, v_day, vn_tot, _ = realized(VIRTUAL_FILE)
             v_open = sum(x["pnl_usd"] for x in self.st.get("virtual", {}).values())
+            self.st["equity_btc"] = round(u if self.trading() else (eq / price if price else 0), 6)
             self.st.update(equity_usd=round(eq, 2), position_usd=size, avg_price=avg,
                            # echte trades: gerealiseerd (journaal sinds reset) + open positie
                            pnl_today_usd=round(r_day + open_pnl, 2), pnl_total_usd=round(r_tot + open_pnl, 2),

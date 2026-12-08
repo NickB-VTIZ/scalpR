@@ -1,6 +1,6 @@
 {
   "name": "scalpr",
-  "version": "2.3.1",
+  "version": "2.3.2",
   "private": true,
   "description": "BTC 5m-scalper voor Deribit met webinterface (Python). package.json dient enkel voor versiebeheer: npm version patch && git push --follow-tags"
 }

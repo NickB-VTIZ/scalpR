@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.3.2
+- Equity ook in BTC (testnet/live: rechtstreeks het Deribit-saldo; dry: omgerekend tegen de koers).
+
 ## 2.3.1
 - Overzicht bovenaan herwerkt in 5 blokken: Markt (prijs + trend/RSI/ATR), Rekening (equity + trades vandaag),
   Echte PnL (vandaag | sinds reset, elk met gesloten/open), Virtueel en Positie (met instap, mark, stop/target,

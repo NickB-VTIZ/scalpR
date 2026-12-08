@@ -122,7 +122,7 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
     <div class="card kb">
       <div class="kh">Rekening</div>
       <div class="kbig" id="kEq">–</div>
-      <div class="ksub">equity</div>
+      <div class="ksub" id="kEqBtc">equity</div>
       <div class="krow"><span>Trades vandaag</span><b id="kTr">–</b></div>
     </div>
     <div class="card kb kpnl" title="Enkel echte trades: gerealiseerd + open positie. Virtuele trades tellen niet mee.">
@@ -371,6 +371,7 @@ async function loadStatus() {
       (pd.leverage || pd.liq ? `<span>Hefboom · liq.</span><b>${pd.leverage ? pd.leverage + '×' : '–'} · ${pd.liq ? nf(pd.liq) : '–'}</b>` : '') +
     `</div><div style="text-align:right;margin-top:6px"><button id="bClosePos" style="padding:4px 12px;font-size:12px" title="Positie + SL/TP-orders sluiten tegen marktprijs; de bot blijft draaien">✕ Positie sluiten</button></div>`;
   $('kInd').innerHTML = `<span class="chip ${s.trend === 'op' ? 'up' : s.trend === 'neer' ? 'dn' : ''}">trend ${s.trend === 'op' ? '▲ op' : s.trend === 'neer' ? '▼ neer' : '– geen'}</span><span class="chip">RSI ${s.rsi ?? '–'}</span><span class="chip">ATR ${s.atr ?? '–'}</span>`;
+  $('kEqBtc').innerHTML = s.equity_btc != null ? `equity · <b style="color:var(--txt);font-variant-numeric:tabular-nums">₿ ${Number(s.equity_btc).toLocaleString('nl-BE', {minimumFractionDigits: 6, maximumFractionDigits: 6})}</b>${s.mode === 'dry' ? ' <span title="omgerekend tegen de huidige koers">(omgerekend)</span>' : ''}` : 'equity';
   $('kTr').textContent = `${s.trades_today} / ${SETTINGS.risk.max_trades_day}`;
   $('err').style.display = s.error ? 'block' : 'none';
   $('err').textContent = s.error ? '⚠ ' + s.error : '';
