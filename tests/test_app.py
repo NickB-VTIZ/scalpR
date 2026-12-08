@@ -547,3 +547,18 @@ def test_no_time_stop_and_manual_close():
     assert not e.paper and e.state["open_trade"] is None
     assert cl.post("/api/close-position", headers={"X-CSRF": csrf}).status_code == 400
     e.st["running"] = False
+
+
+def test_frontend_js_parses():
+    """Vangt syntaxfouten in de inline JavaScript (zou de hele UI leeg laten)."""
+    import re
+    import shutil
+    import subprocess
+    node = shutil.which("node")
+    if not node:
+        return
+    html = open(os.path.join(os.path.dirname(__file__), "..", "app", "static", "index.html")).read()
+    for js in re.findall(r"<script>([\s\S]*?)</script>", html):
+        r = subprocess.run([node, "-e", "new Function(require('fs').readFileSync(0,'utf8'))"], input=js,
+                           capture_output=True, text=True)
+        assert r.returncode == 0, r.stderr[-500:]

@@ -1,5 +1,8 @@
 # Changelog
 
+## 2.2.1
+- FIX: interface bleef leeg door een syntaxfout in de JavaScript (v2.2.0). Test toegevoegd die de JS controleert.
+
 ## 2.2.0
 - Tijdstop volledig verwijderd (live, virtueel, backtest, strategie-zoeker, Crypto Ed): een positie sluit
   enkel op SL, TP of handmatig. In de backtest worden posities die aan het einde van de data nog openstaan
