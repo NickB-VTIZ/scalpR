@@ -1,5 +1,12 @@
 # Changelog
 
+## 2.1.0
+- Strategie-zoeker: doel kiezen (hoogste profit factor – standaard –, netto of winrate). Profit factor
+  wordt beoordeeld als de zwakste van train én test (consistentie). Tijdstop wordt mee gevarieerd
+  (384 combinaties per timeframe). Standaard 5m, 15m, 30m, 1u en 3u.
+- "Alle aanbevolen instellingen toepassen": per strategie de beste timeframe + parameters in één klik.
+- "↺ Standaard strategieën" en "↺ Standaard risico": terug naar de standaardinstellingen (modi blijven).
+
 ## 2.0.0
 - Strategie-zoeker: raster van parameters per strategie op echte data (5m/15m/…), walk-forward
   (70% train / 30% test), filter op winrate en profit factor, "Toepassen" met één klik.

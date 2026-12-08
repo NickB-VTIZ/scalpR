@@ -119,6 +119,7 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
     <h2>Strategieën</h2>
     <div id="modes"></div>
     <div class="warn" style="margin-top:6px">Per strategie: timeframe + modus. Uit = niets · Signaal = melden + virtuele positie · Handelen = ook echte orders (max. 1 echte positie tegelijk; eerste signaal wint). Een hogere timeframe (1u, 4u…) vangt langere trends; de tijdstop in de parameters telt in candles van die timeframe.</div>
+    <div class="row" style="margin-top:8px"><button id="bResetStrat" title="Alle strategie-parameters en timeframes terug naar standaard (modi blijven)">↺ Standaard strategieën</button><button id="bResetRisk" title="Risico-instellingen terug naar standaard">↺ Standaard risico</button></div>
     <details style="margin-top:6px"><summary>Parameters bewerken</summary>
       <select id="stratSel" class="sel"></select>
       <div id="stratDesc" style="color:var(--mut);font-size:12px;margin:8px 0;line-height:1.5"></div>
@@ -140,11 +141,13 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
     <div class="row">
       Timeframes <span id="opTfs" style="display:inline-flex;gap:8px"></span>
       Dagen <input id="opDays" type="number" value="180" min="14" max="365">
-      Min. winrate % <input id="opWr" type="number" value="60">
-      Min. trades <input id="opMin" type="number" value="20">
+      Doel <select id="opGoal" class="sel" style="width:auto"><option value="pf" selected>Hoogste profit factor</option><option value="netto">Hoogste netto-resultaat</option><option value="winrate">Hoogste winrate</option></select>
+      Min. winrate % <input id="opWr" type="number" value="0">
+      Min. trades <input id="opMin" type="number" value="30">
       <button class="go" id="bOpt">🔎 Zoek beste instellingen</button><span id="opStatus" style="color:var(--mut)"></span>
     </div>
     <div id="opSum" class="warn"></div>
+    <div id="opAdv" style="display:none;margin-top:10px;padding:12px;border:1px solid #1a7f37;border-radius:10px;background:rgba(35,134,54,.08)"></div>
     <div class="tw" style="margin-top:10px;max-height:560px"><table class="bttab" id="opRes"></table></div>
     <label style="font-size:12px;color:var(--mut);display:flex;gap:6px;align-items:center;margin-top:6px"><input type="checkbox" id="opAll"> toon top 40 i.p.v. beste per strategie</label>
     <div class="warn">"Voldoet" = op de testperiode (data die niet gebruikt werd om te kiezen) een winrate ≥ je minimum én een profit factor &gt; 1, en ook winstgevend op de trainperiode. Een hoge winrate zonder profit factor &gt; 1 verliest geld: de verliezen zijn dan groter dan de winsten.</div>
@@ -623,20 +626,33 @@ async function pollBt() {
 // ---------- strategie-zoeker ----------
 let OPTR = null;
 function initOpt() {
-  $('opTfs').innerHTML = [['1', '1m'], ['3', '3m'], ['5', '5m'], ['15', '15m'], ['30', '30m'], ['60', '1u']].map(([v, l]) => `<label style="display:flex;gap:4px;align-items:center"><input type="checkbox" data-optf="${v}" ${v === '5' || v === '15' ? 'checked' : ''}>${l}</label>`).join('');
+  $('opTfs').innerHTML = [['1', '1m'], ['3', '3m'], ['5', '5m'], ['15', '15m'], ['30', '30m'], ['60', '1u'], ['180', '3u'], ['360', '6u']].map(([v, l]) => `<label style="display:flex;gap:4px;align-items:center" title="${v === '1' ? 'max. 60 dagen, traag' : ''}"><input type="checkbox" data-optf="${v}" ${['5', '15', '30', '60', '180'].includes(v) ? 'checked' : ''}>${l}</label>`).join('');
   $('opAll').onchange = () => OPTR && renderOpt(OPTR);
 }
+const pfS = v => v == null ? '–' : v >= 99 ? '∞' : v;
 const fmtParams = p => Object.entries(p).filter(([k]) => !['rsi_short', 'rsi_high'].includes(k)).map(([k, v]) => `${k}=${v}`).join(' · ');
 function renderOpt(r) {
   OPTR = r;
   $('opSum').innerHTML = `<b>${r.voldoen}</b> van <b>${r.getest}</b> combinaties voldoen (${r.dagen} dagen; candles: ${Object.entries(r.candles).map(([t, n]) => `${TFLAB[t]} ${n}`).join(', ')}).` +
     (r.voldoen ? '' : ' <span class="dn">Geen enkele combinatie haalt je minimum-winrate mét winst op de testperiode.</span>');
+  const adv = r.aanbevolen || [];
+  $('opAdv').style.display = 'block';
+  $('opAdv').innerHTML = adv.length
+    ? `<b>Aanbevolen per strategie</b> (beste timeframe + parameters, doel: ${{pf: 'profit factor', netto: 'netto', winrate: 'winrate'}[r.criteria.doel]}):<ul style="margin:6px 0 10px 18px;padding:0;line-height:1.7">` +
+      adv.map(x => `<li><b>${x.label}</b> op <b>${TFLAB[x.tf]}</b> – test: PF <b class="up">${pfS(x.test.pf)}</b>, winrate ${x.test.winrate}%, netto ${pctS(x.test.netto)}, ${x.test.trades} trades <span style="color:var(--mut);font-size:12px">(${fmtParams(x.params)})</span></li>`).join('') +
+      `</ul><button class="go" id="bApplyAll">✅ Alle ${adv.length} aanbevolen instellingen toepassen</button> <span class="warn">Modi (uit/signaal/handelen) blijven ongewijzigd. Strategieën zonder aanbeveling houden hun huidige instellingen.</span>`
+    : '<b>Geen aanbevelingen:</b> geen enkele combinatie was winstgevend op zowel de train- als de testperiode met je criteria. Probeer een lager minimum (winrate/trades) of andere timeframes.';
+  if (adv.length) $('bApplyAll').onclick = async () => {
+    if (!confirm(`Aanbevolen instellingen toepassen voor:\n${adv.map(x => `• ${x.label} → ${TFLAB[x.tf]}`).join('\n')}\n\nJe kan altijd terug via "↺ Standaard" bij Strategieën.`)) return;
+    try { const j = await post('/api/optimize/apply_all', {}); SETTINGS = j.settings; buildModes(); buildStrat(); toast(`✓ ${j.toegepast.length} strategieën bijgewerkt`); }
+    catch (e) { toast(e.message, true); }
+  };
   const list = $('opAll').checked ? r.top : r.beste_per_strategie;
   const st = (x, k) => x[k] == null ? '–' : x[k];
   $('opRes').innerHTML = '<thead><tr><th>Strategie</th><th>TF</th><th style="text-align:left">Parameters</th><th>Train: trades</th><th>winrate</th><th>PF</th><th>netto</th><th>Test: trades</th><th>winrate</th><th>PF</th><th>netto</th><th>max DD</th><th></th><th></th></tr></thead><tbody>' +
     list.map((x, i) => `<tr style="${x.voldoet ? '' : 'opacity:.6'}"><td>${x.label}</td><td>${TFLAB[x.tf]}</td><td style="text-align:left;white-space:normal;max-width:320px;font-size:12px">${fmtParams(x.params)}</td>` +
-      `<td>${x.train.trades}</td><td>${x.train.winrate}%</td><td>${st(x.train, 'pf')}</td><td>${pctS(x.train.netto)}</td>` +
-      `<td><b>${x.test.trades}</b></td><td><b class="${x.test.winrate >= r.criteria.min_winrate ? 'up' : ''}">${x.test.winrate}%</b></td><td><b class="${(x.test.pf || 0) > 1 ? 'up' : 'dn'}">${st(x.test, 'pf')}</b></td><td>${pctS(x.test.netto)}</td><td>${x.test.maxdd}%</td>` +
+      `<td>${x.train.trades}</td><td>${x.train.winrate}%</td><td>${pfS(x.train.pf)}</td><td>${pctS(x.train.netto)}</td>` +
+      `<td><b>${x.test.trades}</b></td><td><b class="${x.test.winrate >= r.criteria.min_winrate ? 'up' : ''}">${x.test.winrate}%</b></td><td><b class="${(x.test.pf || 0) > 1 ? 'up' : 'dn'}">${pfS(x.test.pf)}</b></td><td>${pctS(x.test.netto)}</td><td>${x.test.maxdd}%</td>` +
       `<td>${x.voldoet ? '<span class="tag" style="background:#1a7f37;color:#fff">voldoet</span>' : ''}</td><td><button data-apply="${i}" style="padding:3px 9px" title="Zet deze parameters + timeframe voor deze strategie, modus 'signaal'">Toepassen</button></td></tr>`).join('') + '</tbody>';
   document.querySelectorAll('[data-apply]').forEach(b => b.onclick = async () => {
     const x = list[+b.dataset.apply];
@@ -653,7 +669,7 @@ async function pollOpt() {
 }
 $('bOpt').onclick = async () => {
   const tfs = [...document.querySelectorAll('[data-optf]')].filter(e => e.checked).map(e => e.dataset.optf);
-  try { const r = await post('/api/optimize', {tfs, days: +$('opDays').value, min_winrate: +$('opWr').value, min_trades: +$('opMin').value, taker: +$('btTaker').value, maker: +$('btMaker').value});
+  try { const r = await post('/api/optimize', {tfs, doel: $('opGoal').value, days: +$('opDays').value, min_winrate: +$('opWr').value, min_trades: +$('opMin').value, taker: +$('btTaker').value, maker: +$('btMaker').value});
     $('opStatus').textContent = `${r.combinaties} combinaties…`; pollOpt(); } catch (e) { $('opStatus').textContent = e.message; }
 };
 
@@ -728,6 +744,13 @@ $('bSave').onclick = async () => {
     $('bSave').textContent = 'Opgeslagen ✓'; setTimeout(() => $('bSave').textContent = 'Opslaan', 1500);
   } catch (e) { alert(e.message); }
 };
+async function resetSettings(scope, msg) {
+  if (!confirm(msg)) return;
+  try { SETTINGS = await post('/api/settings/reset', {scope}); buildModes(); buildStrat(); buildForm($('riskForm'), SETTINGS.risk, 'risk'); riskSummary(); toast('✓ Standaardinstellingen hersteld'); }
+  catch (e) { toast(e.message, true); }
+}
+$('bResetStrat').onclick = () => resetSettings('strategies', 'Alle strategie-parameters en timeframes terugzetten naar de standaard (5m)?\n\nDe modi (uit/signaal/handelen) blijven zoals ze zijn.');
+$('bResetRisk').onclick = () => resetSettings('risk', 'Risico-instellingen terugzetten naar de standaard (4% risico, 3× hefboom, max. $2.000 positie)?');
 $('bReset').onclick = async ev => {
   ev.preventDefault();
   const dry = $('mode').classList.contains('dry');

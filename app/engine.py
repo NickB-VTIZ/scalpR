@@ -318,8 +318,8 @@ class Engine:
         with self.lock:
             params = {k: dict(v) for k, v in self.settings["params"].items()}
             for k, v in new.get("params", {}).items():
-                if k in params:
-                    params[k].update(v)
+                if k in strategies.STRATEGIES:
+                    params.setdefault(k, {}).update(v)
             modes = {**self.settings["modes"], **new.get("modes", {})}
             tfs = {**self.settings["tf"], **{k: str(v) for k, v in new.get("tf", {}).items()}}
             s = {"risk": {**self.settings["risk"], **new.get("risk", {})}, "params": params, "modes": modes, "tf": tfs}
@@ -333,6 +333,22 @@ class Engine:
             log.info("Instellingen bijgewerkt: " + ", ".join(
                 f"{strategies.STRATEGIES[k]['label']}={v}/{self.tf_label(k)}" for k, v in self.settings["modes"].items()))
         return self.settings
+
+    def reset_settings(self, scope="strategies"):
+        """Terug naar de standaardinstellingen. scope: 'strategies' (parameters + timeframes),
+        'risk' (risico-instellingen) of 'all' (beide). De modi (uit/signaal/handelen) blijven staan."""
+        new = {}
+        if scope in ("strategies", "all"):
+            new["params"] = strategies.default_params()
+            new["tf"] = {k: "5" for k in strategies.STRATEGIES}
+        if scope in ("risk", "all"):
+            new["risk"] = dict(DEFAULT_RISK)
+        with self.lock:
+            if "params" in new:
+                self.settings["params"] = {}
+            res = self.save_settings(new)
+        log.warning(f"Instellingen teruggezet naar standaard ({scope})")
+        return res
 
     def params(self, sid):
         return strategies.make_params(sid, self.settings["params"][sid])

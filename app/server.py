@@ -272,7 +272,8 @@ def run_optimize():
             res = optimize.run(data, engine.settings["params"], risk=r["risk_pct"], max_lev=r["max_leverage"],
                                taker=float(b.get("taker", 0.05)), maker=float(b.get("maker", 0.0)),
                                min_winrate=float(b.get("min_winrate", 60)), min_trades=int(b.get("min_trades", 20)),
-                               strategies=names, progress=lambda m: opt_state.update(progress=m))
+                               strategies=names, progress=lambda m: opt_state.update(progress=m),
+                               objective=b.get("doel", "pf") if b.get("doel") in ("pf", "netto", "winrate") else "pf")
             res.update(dagen=days, tfs=tfs, candles={tf: len(c) for tf, c in data.items()})
             opt_state["result"] = res
         except Exception as e:
@@ -283,6 +284,28 @@ def run_optimize():
 
     threading.Thread(target=job, daemon=True).start()
     return jsonify(ok=True, combinaties=optimize.count() * len(tfs))
+
+
+@app.post("/api/optimize/apply_all")
+@auth
+def optimize_apply_all():
+    res = opt_state.get("result")
+    if not res or not res.get("aanbevolen"):
+        return jsonify(error="geen aanbevolen instellingen – voer eerst een zoektocht uit"), 400
+    new = {"params": {}, "tf": {}}
+    for r in res["aanbevolen"]:
+        new["params"][r["strategie"]] = r["volledige_params"]
+        new["tf"][r["strategie"]] = r["tf"]
+    return jsonify(settings=engine.save_settings(new), toegepast=[r["strategie"] for r in res["aanbevolen"]])
+
+
+@app.post("/api/settings/reset")
+@auth
+def settings_reset():
+    scope = request.get_json(force=True).get("scope", "strategies")
+    if scope not in ("strategies", "risk", "all"):
+        return jsonify(error="ongeldige scope"), 400
+    return jsonify(engine.reset_settings(scope))
 
 
 @app.get("/api/optimize")

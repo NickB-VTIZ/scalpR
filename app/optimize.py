@@ -28,8 +28,11 @@ GRIDS = {
 LINKED = {"rsi_long": ("rsi_short", lambda v: 100 - v), "rsi_low": ("rsi_high", lambda v: 100 - v)}
 
 
-def combos(sid):
-    grid = GRIDS.get(sid, {})
+def combos(sid, extended=True):
+    grid = dict(GRIDS.get(sid, {}))
+    if extended:   # ook de tijdstop variëren: half, standaard, dubbel
+        d = next(f.default for f in fields(STRATEGIES[sid]["params"]) if f.name == "max_bars")
+        grid["max_bars"] = sorted({max(3, d // 2), d, d * 2})
     keys = list(grid)
     for vals in itertools.product(*[grid[k] for k in keys]):
         d = dict(zip(keys, vals))
@@ -39,8 +42,19 @@ def combos(sid):
         yield d
 
 
-def count():
-    return sum(len(list(combos(s))) for s in GRIDS)
+def count(extended=True):
+    return sum(len(list(combos(s, extended))) for s in GRIDS)
+
+
+def score(r, objective):
+    """Hoe hoger hoe beter. Profit factor: de zwakste van train en test (consistentie), max. 20."""
+    a, b = r["train"], r["test"]
+    pf = lambda x: min(x["pf"] if x["pf"] is not None else 0, 20)
+    if objective == "netto":
+        return (b["netto"], pf(b))
+    if objective == "winrate":
+        return (b["winrate"], pf(b))
+    return (min(pf(a), pf(b)), b["netto"])
 
 
 def _stats(sim):
@@ -52,14 +66,15 @@ def _stats(sim):
 
 
 def run(candles_by_tf, base_params, risk=0.5, max_lev=5.0, taker=0.05, maker=0.0, slip=0.01,
-        min_winrate=60.0, min_trades=20, split=0.7, strategies=None, progress=None):
+        min_winrate=60.0, min_trades=20, split=0.7, strategies=None, progress=None,
+        objective="pf", extended=True):
     """candles_by_tf: {"5": [...], "15": [...]}; base_params: huidige instellingen per strategie."""
     todo = []
     for tf, candles in candles_by_tf.items():
         for sid in (strategies or GRIDS):
             if sid == "ny_orb" and backtest.RESOLUTIONS[tf] > 30:
                 continue
-            for c in combos(sid):
+            for c in combos(sid, extended):
                 todo.append((tf, sid, c))
     results, t0 = [], time.time()
     kw = dict(taker=taker, maker=maker, slip=slip, risk=risk, max_lev=max_lev)
@@ -80,11 +95,18 @@ def run(candles_by_tf, base_params, risk=0.5, max_lev=5.0, taker=0.05, maker=0.0
         if progress and (n % 5 == 0 or n == len(todo)):
             eta = (time.time() - t0) / n * (len(todo) - n)
             progress(f"{n}/{len(todo)} combinaties getest · nog ±{int(eta)} s")
-    results.sort(key=lambda r: (r["voldoet"], r["test"]["netto"], r["test"]["pf"] or 0), reverse=True)
+    for r in results:
+        r["score"] = score(r, objective)
+    results.sort(key=lambda r: (r["voldoet"], r["score"]), reverse=True)
     best = {}
     for r in results:
         best.setdefault((r["tf"], r["strategie"]), r)
+    advice = {}
+    for r in results:                       # beste timeframe + parameters per strategie (enkel 'voldoet')
+        if r["voldoet"]:
+            advice.setdefault(r["strategie"], r)
     return {"getest": len(results), "voldoen": sum(r["voldoet"] for r in results),
-            "top": results[:40], "beste_per_strategie": sorted(best.values(),
-                                                               key=lambda r: (r["voldoet"], r["test"]["netto"]), reverse=True),
-            "criteria": {"min_winrate": min_winrate, "min_trades": min_trades, "split": split}}
+            "top": results[:40],
+            "beste_per_strategie": sorted(best.values(), key=lambda r: (r["voldoet"], r["score"]), reverse=True),
+            "aanbevolen": list(advice.values()),
+            "criteria": {"min_winrate": min_winrate, "min_trades": min_trades, "split": split, "doel": objective}}

@@ -481,10 +481,39 @@ def test_optimizer_endpoint_and_apply(monkeypatch):
     o = _wait(cl, "/api/optimize")
     assert o["error"] is None, o["error"]
     res = o["result"]
-    assert res["getest"] == 3 and len(res["beste_per_strategie"]) == 2
+    assert res["getest"] == 3 * 3 and len(res["beste_per_strategie"]) == 2   # ×3 tijdstop-varianten
     x = res["top"][0]
     s = cl.post("/api/optimize/apply", json={"strategie": x["strategie"], "tf": "15", "params": x["volledige_params"],
                                              "mode": "signaal"}, headers={"X-CSRF": csrf}).get_json()
     assert s["tf"][x["strategie"]] == "15" and s["modes"][x["strategie"]] == "signaal"
     for k, v in x["params"].items():
         assert s["params"][x["strategie"]][k] == v
+
+
+def test_reset_settings_and_apply_all(monkeypatch):
+    import backtest as bt
+    import optimize
+    import strategies
+    cl, csrf = login()
+    e = server.engine
+    e.save_settings({"params": {"rsi2": {"tp_atr": 9.9}}, "tf": {"rsi2": "60"}, "modes": {"rsi2": "signaal"},
+                     "risk": {"risk_pct": 1.5}})
+    s = cl.post("/api/settings/reset", json={"scope": "strategies"}, headers={"X-CSRF": csrf}).get_json()
+    assert s["params"]["rsi2"]["tp_atr"] == strategies.Rsi2Params().tp_atr and s["tf"]["rsi2"] == "5"
+    assert s["modes"]["rsi2"] == "signaal" and s["risk"]["risk_pct"] == 1.5      # modi + risico blijven
+    assert set(s["params"]) == set(strategies.STRATEGIES)
+    s = cl.post("/api/settings/reset", json={"scope": "risk"}, headers={"X-CSRF": csrf}).get_json()
+    assert s["risk"]["risk_pct"] == 4
+    # optimizer op profit factor + alles toepassen
+    deribit.Deribit.candles = lambda self, *a, **k: C
+    monkeypatch.setattr(bt.time, "sleep", lambda s: None)
+    monkeypatch.setattr(optimize, "GRIDS", {"rsi2": {"rsi_low": [10, 15], "tp_atr": [0.5, 1.0]}})
+    cl.post("/api/optimize", json={"tfs": ["5"], "days": 14, "min_trades": 1, "min_winrate": 0, "doel": "pf"},
+            headers={"X-CSRF": csrf})
+    res = _wait(cl, "/api/optimize")["result"]
+    assert res["criteria"]["doel"] == "pf" and res["getest"] == 4 * 3
+    if res["aanbevolen"]:
+        j = cl.post("/api/optimize/apply_all", json={}, headers={"X-CSRF": csrf}).get_json()
+        best = res["aanbevolen"][0]
+        assert j["settings"]["params"]["rsi2"]["tp_atr"] == best["params"]["tp_atr"]
+    e.reset_settings("all")
