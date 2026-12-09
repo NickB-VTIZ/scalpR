@@ -593,3 +593,33 @@ def test_equity_btc_in_status():
     deribit.Deribit.candles = lambda self, *a, **k: C
     e.tick()
     assert abs(e.st["equity_btc"] - e.st["equity_usd"] / e.st["price"]) < 1e-5
+
+
+def test_deribit_retries_settlement(monkeypatch):
+    import deribit as d
+
+    class Resp:
+        def __init__(self, data): self._d = data
+        def json(self): return self._d
+
+    calls = []
+
+    class Sess:
+        def get(self, url, **k):
+            calls.append(url)
+            if len(calls) < 3:
+                return Resp({"error": {"code": 10041, "message": "settlement_in_progress"}})
+            return Resp({"result": {"ok": True}})
+
+    monkeypatch.setattr(d.time, "sleep", lambda s: None)
+    api = d.Deribit(testnet=True)
+    api.session = Sess()
+    assert api._call("public/test") == {"ok": True} and len(calls) == 3
+    # andere fouten worden niet herhaald
+    calls.clear()
+    api.session = type("S", (), {"get": lambda self, url, **k: (calls.append(1), Resp({"error": {"code": 10009, "message": "not_enough_funds"}}))[1]})()
+    try:
+        api._call("private/buy")
+        assert False
+    except d.DeribitError as e:
+        assert "not_enough_funds" in str(e) and len(calls) == 1

@@ -1,5 +1,10 @@
 # Changelog
 
+## 2.3.3
+- FIX: orders tijdens de dagelijkse Deribit-settlement (08:00 UTC = 09:00 Belgische tijd) faalden met
+  10041 "settlement_in_progress". Tijdelijke fouten (settlement, te veel verzoeken, volle wachtrij)
+  worden nu tot 90 s opnieuw geprobeerd i.p.v. het signaal te verliezen.
+
 ## 2.3.2
 - Equity ook in BTC (testnet/live: rechtstreeks het Deribit-saldo; dry: omgerekend tegen de koers).
 

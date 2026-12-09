@@ -14,6 +14,15 @@ class DeribitError(Exception):
 
 
 class Deribit:
+    # 10041 settlement_in_progress, 10028 too_many_requests, 10047 matching_engine_queue_full
+    RETRY_CODES = {10041, 10028, 10047}
+    RETRY_MAX_WAIT = 90.0   # seconden
+
+    @staticmethod
+    def log(msg):
+        import logging
+        logging.getLogger("deribit").warning(msg)
+
     def __init__(self, client_id=None, client_secret=None, testnet=True, timeout=10):
         self.base = TESTNET if testnet else MAINNET
         self.client_id = client_id
@@ -44,19 +53,30 @@ class Deribit:
         if private:
             self._auth()
             headers["Authorization"] = f"Bearer {self._token}"
-        last = None
-        for attempt in range(retries):
+        last, attempt, waited = None, 0, 0.0
+        while True:
             try:
                 r = self.session.get(f"{self.base}/{method}", params=params,
                                      headers=headers, timeout=self.timeout)
                 data = r.json()
-                if "error" in data:
-                    raise DeribitError(f"{method}: {data['error']}")
-                return data["result"]
             except (requests.RequestException, ValueError) as e:
-                last = e
-                time.sleep(1.5 * (attempt + 1))
-        raise DeribitError(f"{method}: netwerkfout na {retries} pogingen: {last}")
+                last, attempt = e, attempt + 1
+                if attempt >= retries:
+                    raise DeribitError(f"{method}: netwerkfout na {retries} pogingen: {last}")
+                time.sleep(1.5 * attempt)
+                continue
+            if "error" in data:
+                code = (data["error"] or {}).get("code")
+                # Tijdelijke fouten: dagelijkse settlement (08:00 UTC, enkele seconden) of te veel
+                # verzoeken -> even wachten en opnieuw proberen i.p.v. het signaal te verliezen.
+                if code in self.RETRY_CODES and waited < self.RETRY_MAX_WAIT:
+                    pause = 2.0 if code == 10041 else 1.0
+                    self.log(f"Deribit {method}: {data['error'].get('message')} – opnieuw over {pause:.0f} s")
+                    time.sleep(pause)
+                    waited += pause
+                    continue
+                raise DeribitError(f"{method}: {data['error']}")
+            return data["result"]
 
     # ---------- publiek ----------
     def candles(self, instrument, resolution="5", start_ms=None, end_ms=None):
