@@ -7,7 +7,8 @@ Signaal (op een GESLOTEN 5m-candle):
 Uitstap: stop en target (reduce-only orders op Deribit), of handmatig. Geen tijdstop.
 
 Los van de BTC-strategieën: andere contracten (USDC i.p.v. BTC-marge), eigen posities, eigen limieten.
-Start/Pauze en de NOODSTOP van scalpR gelden ook hier.
+Twee gescheiden portfolio's: het virtuele loopt ALTIJD (op mainnet-koersen), het echte enkel in de modus
+"handelen". De NOODSTOP sluit alle echte posities.
 """
 import json
 import logging
@@ -26,7 +27,7 @@ from deribit import Deribit, DeribitError
 
 log = logging.getLogger("scanner")
 
-MODES = ("uit", "signaal", "handelen")
+MODES = ("signaal", "handelen")     # signaal = enkel virtueel
 GROUPS = {"crypto": "Crypto", "meme": "Memecoins", "overig": "Aandelen, goud, olie"}
 MEMES = {"1000BONK", "1000MOG", "1000PEPE", "1000SHIB", "BOME", "CASHCAT", "DOGE", "FARTCOIN", "PENGU",
          "PNUT", "PUMP", "TRUMP", "WIF"}
@@ -42,15 +43,15 @@ POS_CAP = float(os.getenv("SCANNER_MAX_POSITION_USD", "50000"))
 RISK_CAP = max(float(os.getenv("HARD_MAX_RISK_PCT", "10")), 4.0)
 
 DEFAULTS = {"mode": "signaal", "risk_pct": 4.0, "max_leverage": 20.0, "max_position_usd": 5000.0,
-            "max_positions": 1, "max_trades_day": 20, "daily_loss_pct": 10.0,
+            "max_positions": 1, "virt_positions": 3, "max_trades_day": 20, "daily_loss_pct": 10.0,
             "lookback": 24, "vol_mult": 2.0, "sl_atr": 1.5, "min_stop_pct": 0.4, "tp_r": 2.0,
             "min_volume_musd": 1.0, "max_spread_pct": 0.10, "cooldown_min": 30,
             "groups": {"crypto": True, "meme": True, "overig": True}}
 LIMITS = {"risk_pct": (0.1, RISK_CAP), "max_leverage": (1, LEV_CAP), "max_position_usd": (10, POS_CAP),
-          "max_positions": (1, 5), "max_trades_day": (0, 200), "daily_loss_pct": (1, 50),
+          "max_positions": (1, 5), "virt_positions": (1, 10), "max_trades_day": (0, 200), "daily_loss_pct": (1, 50),
           "lookback": (6, 96), "vol_mult": (1, 10), "sl_atr": (0.5, 6), "min_stop_pct": (0.1, 5),
           "tp_r": (0.3, 10), "min_volume_musd": (0, 1000), "max_spread_pct": (0.01, 1), "cooldown_min": (0, 1440)}
-INTS = {"max_positions", "max_trades_day", "lookback", "cooldown_min"}
+INTS = {"max_positions", "virt_positions", "max_trades_day", "lookback", "cooldown_min"}
 
 
 def clamp(new, base=None):
@@ -67,6 +68,8 @@ def clamp(new, base=None):
         s[k] = int(v) if k in INTS else v
     if new.get("mode") in MODES:
         s["mode"] = new["mode"]
+    if s["mode"] not in MODES:                              # oude stand "uit"
+        s["mode"] = "signaal"
     for g in GROUPS:
         if g in (new.get("groups") or {}):
             s["groups"][g] = bool(new["groups"][g])
@@ -165,6 +168,8 @@ class Scanner:
         self.lock = threading.RLock()                           # orders en posities
         self.pool = ThreadPoolExecutor(4)
         self.settings = clamp(self._load(self.settings_file, {}))
+        if mode == "live":                                  # met echt geld nooit vanzelf hervatten na een herstart
+            self.settings["mode"] = "signaal"
         st = self._load(self.state_file, {})
         self.positions = {key_of(k.removesuffix(VIRT), p["real"]): p for k, p in st.get("positions", {}).items()}
         self.bank = st.get("bank")                 # virtuele rekening
@@ -228,9 +233,6 @@ class Scanner:
     def real_mode(self):
         return self.mode in ("testnet", "live") and self.settings["mode"] == "handelen"
 
-    def running(self):
-        return bool(self.engine.st.get("running")) and self.settings["mode"] != "uit"
-
     def event(self, kind, text, pnl=None):
         self.events.append({"t": int(time.time() * 1000), "kind": kind, "text": text, "pnl": pnl})
         log.info(f"{kind} {text}")
@@ -248,7 +250,10 @@ class Scanner:
             self.st.update(equity=eq, free=free)
             return eq
         if self.bank is None:
-            self.bank = self.bank_start = float(self.engine.st.get("equity_usd") or 10_000.0)
+            eq = self.engine.st.get("equity_usd")
+            if eq is None:                                  # rekening nog niet gelezen: niet op een verzonnen bedrag starten
+                return None
+            self.bank = self.bank_start = float(eq) if eq >= 50 else 1000.0
             self.curve = [[int(time.time() * 1000), round(self.bank, 2)]]
         return self.bank
 
@@ -316,11 +321,13 @@ class Scanner:
                           "vol": round(closed[-1]["v"] / avg, 2) if avg > 0 else 0,
                           "musd": round((x.get("volume_usd") or x.get("volume_notional") or 0) / 1e6, 2),
                           "lev": self.specs[name].get("max_leverage") or 10,
-                          "signal": sig["side"] if sig else None, "ok": bool(sig and sig["ok"])})
+                          "signal": sig["side"] if sig else None, "ok": bool(sig and sig["ok"]),
+                          "hi": hi, "lo": lo, "h0": hour})
             fresh = closed[-1]["t"] == cut - CANDLE          # geen trade in de laatste candle = geen signaal
             if sig and fresh:
                 found.append((name, sig))
-        self.radar = radar
+        with self.lock:
+            self.radar = radar
         self.hist.append({"t": cut, "all": len(found), "ok": sum(1 for _, s in found if s["ok"])})
         self.st.update(last_scan=int(time.time() * 1000), scan_s=round(time.time() - t0, 1),
                        markets=len(self.specs), eligible=len(names), failed=failed)
@@ -339,10 +346,10 @@ class Scanner:
     def try_enter(self, name, sig, real):
         with self.lock:
             s, key, main = self.settings, key_of(name, real), real == self.real_mode()
-            if not self.running() or key in self.positions:
+            if (real and not main) or key in self.positions:
                 return
             mine = [p for p in self.positions.values() if p["real"] == real]
-            if len(mine) >= s["max_positions"]:
+            if len(mine) >= s["max_positions" if real else "virt_positions"]:
                 return
             if self.cool.get(key, 0) > time.time():
                 return self.event("OVERSLAAN", f"{base_of(name)}: wachttijd na vorige trade") if main else None
@@ -354,6 +361,8 @@ class Scanner:
             if real and name in self.api.usdc_positions():
                 return self.event("OVERSLAAN", f"{base_of(name)}: er staat al een manuele positie open")
             eq = self.equity(real)
+            if eq is None:
+                return self.event("OVERSLAAN", f"{base_of(name)}: wacht op je rekeningsaldo (virtueel)")
             day = self._roll_day(real, eq)
             tag = "" if real else " (virtueel)"
             if day["trades"] >= s["max_trades_day"]:
@@ -546,6 +555,7 @@ class Scanner:
     def panic(self):
         """Alle echte scanner-posities sluiten. Probeert elke positie, ook als er één mislukt."""
         errs = []
+        self.update_settings({"mode": "signaal"})
         with self.lock:
             for name in [k for k, p in self.positions.items() if p["real"]]:
                 try:
@@ -557,24 +567,39 @@ class Scanner:
 
     # ---------- lus ----------
     def tick(self, now=None):
-        now = now or time.time()
-        try:
-            if self.positions or self.settings["mode"] == "handelen":
-                self.monitor()
-            b = int(now // 300)
-            if self.running() and b != self.last_boundary and 4 <= now % 300 <= 60:
-                self.last_boundary = b                      # ook bij een fout niet eindeloos herhalen
-                self.scan()
-            elif self.settings["mode"] != "uit" and not self.radar and now - self.st.get("warm", 0) > 120:
-                self.st["warm"] = now
-                self._warm()
-            self.st["error"] = None
-        except Exception as e:
-            self.st["error"] = str(e)
-            log.warning(f"scanner: {e}")
+        now, errs, b = now or time.time(), [], int((now or time.time()) // 300)
+        jobs = [self.monitor]
+        if b != self.last_boundary and 4 <= now % 300 <= 120:
+            self.last_boundary = b                          # ook bij een fout niet eindeloos herhalen
+            jobs.append(self.scan)
+        elif not self.radar and now - self.st.get("warm", 0) > 60:
+            self.st["warm"] = now
+            jobs.append(self._warm)
+        elif self.radar:
+            jobs.append(self.refresh_live)
+        for job in jobs:                                    # een fout in het ene deel legt het andere niet stil
+            try:
+                job()
+            except Exception as e:
+                errs.append(str(e))
+                log.warning(f"scanner {job.__name__}: {e}")
+        self.st["error"] = "; ".join(errs) or None
+
+    def refresh_live(self):
+        """Koersen op de radar tussen twee scans door (één verzoek voor alle markten)."""
+        self.summ = self._md().summaries()
+        with self.lock:
+            for r in self.radar:
+                x = self.summ.get(r["id"]) or {}
+                b, a = x.get("bid_price"), x.get("ask_price")
+                if b and a:
+                    px = (a + b) / 2
+                    r.update(price=float(f"{px:.8g}"), hour=round((px / r["h0"] - 1) * 100, 2),
+                             pos=round((px - r["lo"]) / (r["hi"] - r["lo"]) * 100, 1) if r["hi"] > r["lo"] else 50.0)
+        self.st["live"] = int(time.time() * 1000)
 
     def _warm(self):
-        """Radar vullen zonder te handelen (bij opstarten of als de bot gepauzeerd is)."""
+        """Radar vullen zonder te handelen (bij opstarten, midden in een candle)."""
         keep, self.try_enter = self.try_enter, lambda *a: None
         try:
             h, e = list(self.hist), list(self.events)
@@ -600,12 +625,23 @@ class Scanner:
                     "winrate": round(len(w) / len(ts) * 100, 1) if ts else None,
                     "pf": round(sum(w) / l, 2) if l else None}
         return {"st": self.st, "settings": self.settings, "limits": LIMITS, "groups": GROUPS, "env": self.mode,
-                "running": self.running(), "real_mode": self.real_mode(), "radar": self.radar,
+                "real_mode": self.real_mode(), "radar": self.radar,
                 "positions": [{"key": k, "id": k.removesuffix(VIRT), "base": base_of(k.removesuffix(VIRT)), **p} for k, p in list(self.positions.items())],
                 "events": list(self.events)[-60:][::-1], "hist": list(self.hist),
                 "bank": self.bank, "bank_start": self.bank_start, "curve": self.curve[-400:],
-                "trades": self.trades[-100:][::-1], "real": agg(real), "virt": agg(virt),
+                "trades": real[-100:][::-1] + virt[-100:][::-1], "days": self.day,
+                "real_curve": self._real_curve(real), "real": agg(real), "virt": agg(virt),
                 "server_time": int(time.time() * 1000)}
+
+    @staticmethod
+    def _real_curve(ts):
+        out, total = [], 0.0
+        for t in ts:
+            if not out:
+                out.append([t["t"], 0.0])
+            total += t["pnl"]
+            out.append([t["exit_t"], round(total, 2)])
+        return out[-400:]
 
     def chart(self, name):
         cs, n = self.candles.get(name, []), self.settings["lookback"]

@@ -171,7 +171,7 @@ def test_api_error_does_not_book_phantom_exit():
 def test_filters_and_pause():
     sc, a = make(cs=breakout(vol=15.0)); sc.scan(); assert not real(sc)           # te weinig volume
     sc, a = make(min_volume_musd=900); sc.scan(); assert not real(sc)
-    sc, a = make(); sc.engine.st["running"] = False; sc.scan(); assert not real(sc)
+    sc, a = make(); sc.update_settings({"mode": "signaal"}); sc.scan(); assert sc.positions; assert not real(sc)
     sc, a = make(); a.eq = 0.0; sc.scan(); assert not real(sc) and not a.calls
     sc, a = make(); a.cs = a.cs[:-1]; sc.scan(); assert not real(sc)              # geen verse candle
     sc, a = make(); sc.day["real"] = {"date": S.datetime.now(S.timezone.utc).date().isoformat(), "start": 1000, "trades": 1, "pnl": -150}
@@ -227,6 +227,33 @@ def test_virtual_runs_alongside_when_testnet_book_is_empty():
     assert not real(sc) and not a.usdc_positions()
 
 
+def test_virtual_trades_while_bot_is_paused_and_after_restart():
+    sc, a = make(); sc.update_settings({"mode": "signaal"}); sc.engine.st["running"] = False
+    now = time.time() // 300 * 300 + 10
+    sc.tick(now=now)
+    assert list(sc.positions) == [NAME + S.VIRT] and not a.calls and sc.st["error"] is None
+    old = sc.radar[0]["price"]; a.px = 101.0; sc.tick(now=now + 5)
+    assert sc.radar[0]["price"] != old and sc.radar[0]["pos"] > 100            # radar leeft tussen de scans
+    again = S.Scanner(Eng(), sc.dir, "testnet", api=a, market=a)
+    assert again.positions and again.settings["mode"] == "signaal"
+    sc.update_settings({"mode": "handelen"})
+    assert S.Scanner(Eng(), sc.dir, "live", api=a, market=a).settings["mode"] == "signaal"   # echt geld: niet vanzelf
+
+
+def test_virtual_bank_waits_for_real_equity():
+    sc, a = make(); sc.engine.st["equity_usd"] = None; sc.scan()
+    assert sc.bank is None and NAME + S.VIRT not in sc.positions
+    sc.engine.st["equity_usd"] = 238.0; sc.scan()
+    assert sc.bank_start == 238.0 and NAME + S.VIRT in sc.positions
+
+
+def test_trading_account_error_does_not_stop_virtual_scan():
+    sc, a = make()
+    a.usdc_account = lambda: (_ for _ in ()).throw(deribit.DeribitError("geen rechten"))
+    sc.tick(now=time.time() // 300 * 300 + 10)
+    assert NAME + S.VIRT in sc.positions and not a.calls and "geen rechten" in sc.st["error"]
+
+
 def test_old_state_is_migrated():
     sc, a = make(); sc._write(sc.state_file, {"positions": {NAME: {"real": False}}})
     assert list(S.Scanner(Eng(), sc.dir, "testnet", api=a, market=a).positions) == [NAME + S.VIRT]
@@ -263,7 +290,7 @@ def test_portfolio_backtest_rules():
 
 def test_scanner_page_and_api():
     cl, csrf = T.login()
-    assert b"Markt-scanner" in cl.get("/scanner").data
+    assert b"Uitbraakveld" in cl.get("/").data and b"scalpR" in cl.get("/btc").data and cl.get("/scanner").status_code == 302
     d = cl.get("/api/scanner").get_json()
     assert d["settings"]["mode"] == "signaal" and d["settings"]["max_leverage"] == 20
     r = cl.post("/api/scanner/settings", json={"max_leverage": 40, "groups": {"overig": False}}, headers={"X-CSRF": csrf}).get_json()

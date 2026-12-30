@@ -105,11 +105,12 @@ voor deze app geen DB-backup; kopieer `./data` als je de historiek wilt bewaren.
 ## Licenties
 De grafiek gebruikt [TradingView Lightweight Charts™](https://github.com/tradingview/lightweight-charts) (Apache 2.0), meegeleverd in `app/static/vendor/`.
 
-## Markt-scanner
+## Terminal (startpagina)
 
-Open **📡 Markt-scanner** bovenaan. De scanner zoekt op alle liquide USDC-perpetuals van Deribit naar een 5m-slot buiten het bereik van de vorige 2 uur, met minstens 2x het gemiddelde volume.
+Scant bij elke gesloten 5m-candle alle liquide USDC-perpetuals van Deribit: een slot buiten het bereik van de vorige 2 uur, met minstens 2x het gemiddelde volume, geeft een signaal.
 
-- **Virtueel** (standaard): zelfde regels, geen orders. **Handelen**: orders op testnet of mainnet, volgens `MODE`; het virtuele portfolio loopt daarnaast mee op mainnet-koersen.
-- Handelen vraagt **USDC** op je Deribit-rekening (of cross collateral). BTC alleen volstaat niet bij gescheiden marge.
+- **Virtueel portfolio**: loopt altijd, op mainnet-koersen, zonder orders.
+- **Testnet/echt portfolio**: enkel na **Start handelen**, volgens `MODE`. Vraagt **USDC** op Deribit (of cross collateral).
 - Positiegrootte = risico % / stopafstand, met als plafond 20x, 80 % van de hefboom die de markt toelaat en je maximale positie.
-- Pauze stopt nieuwe trades; open posities houden hun stop en target op Deribit. NOODSTOP sluit alles.
+- Pauze stopt nieuwe orders; open posities houden hun stop en target op Deribit. NOODSTOP sluit alle echte posities.
+- De BTC-strategieën staan op `/btc`, met eigen Start en Pauze.

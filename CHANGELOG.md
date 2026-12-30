@@ -1,5 +1,14 @@
 # Changelog
 
+## 4.0.0
+
+- Nieuwe startpagina: **scalpR Terminal**. Interactief uitbraakveld met alle markten tussen hun 2-uursmuren, kluis, marktradar, grafiek met meebewegende muren en 2x-volumelijn, live koersen elke 5 s, en aftelling naar de volgende scan. De BTC-strategieën staan nu op `/btc`.
+- Twee gescheiden portfolio's (testnet/echt en virtueel), elk met eigen saldo, posities, trades en verloop.
+- Fix: virtuele trades en de radar stonden stil zolang de bot op Pauze stond, dus ook na elke update of herstart. Virtueel loopt nu altijd.
+- Virtueel mag 3 posities tegelijk openen (instelbaar), zodat één lange trade de rest niet blokkeert.
+- Start handelen / Pauze op de terminal gelden enkel voor de scanner; de BTC-strategieën hebben hun eigen knoppen. Op testnet hervat de scanner na een herstart, met echt geld nooit vanzelf.
+- Een fout op de handelsrekening legt het virtuele portfolio niet meer stil.
+
 ## 3.1.0
 
 - Het virtuele portfolio van de scanner loopt nu altijd mee, ook in de modus Handelen. Het volgt dezelfde regels en limieten op echte mainnet-koersen, ook als de echte order op testnet niet lukt.

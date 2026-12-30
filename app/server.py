@@ -73,6 +73,11 @@ def no_cache(resp):
 
 @app.get("/")
 def index():
+    return send_from_directory("static", "scanner.html" if session.get("ok") else "login.html")
+
+
+@app.get("/btc")
+def btc_page():
     return send_from_directory("static", "index.html" if session.get("ok") else "login.html")
 
 
@@ -422,13 +427,13 @@ scan_bt = {"running": False, "progress": None, "result": None, "error": None}
 
 @app.get("/scanner")
 def scanner_page():
-    return send_from_directory("static", "scanner.html" if session.get("ok") else "login.html")
+    return redirect("/")
 
 
 @app.get("/api/scanner")
 @auth
 def scanner_view():
-    return jsonify({**scanner.view(), "csrf": session["csrf"], "engine_running": engine.st["running"]})
+    return jsonify({**scanner.view(), "csrf": session["csrf"], "btc_running": engine.st["running"]})
 
 
 @app.get("/api/scanner/chart")
