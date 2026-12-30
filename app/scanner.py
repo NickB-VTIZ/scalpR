@@ -43,12 +43,12 @@ POS_CAP = float(os.getenv("SCANNER_MAX_POSITION_USD", "50000"))
 RISK_CAP = max(float(os.getenv("HARD_MAX_RISK_PCT", "10")), 4.0)
 
 DEFAULTS = {"mode": "signaal", "risk_pct": 4.0, "max_leverage": 20.0, "max_position_usd": 5000.0,
-            "max_positions": 1, "virt_positions": 3, "max_trades_day": 20, "daily_loss_pct": 10.0,
+            "max_positions": 1, "virt_positions": 3, "max_trades_day": 20, "daily_loss_pct": 0.0,
             "lookback": 24, "vol_mult": 2.0, "sl_atr": 1.5, "min_stop_pct": 0.4, "tp_r": 2.0,
             "min_volume_musd": 1.0, "max_spread_pct": 0.10, "cooldown_min": 30,
             "groups": {"crypto": True, "meme": True, "overig": True}}
 LIMITS = {"risk_pct": (0.1, RISK_CAP), "max_leverage": (1, LEV_CAP), "max_position_usd": (10, POS_CAP),
-          "max_positions": (1, 5), "virt_positions": (1, 10), "max_trades_day": (0, 200), "daily_loss_pct": (1, 50),
+          "max_positions": (1, 5), "virt_positions": (1, 10), "max_trades_day": (0, 200), "daily_loss_pct": (0, 50),
           "lookback": (6, 96), "vol_mult": (1, 10), "sl_atr": (0.5, 6), "min_stop_pct": (0.1, 5),
           "tp_r": (0.3, 10), "min_volume_musd": (0, 1000), "max_spread_pct": (0.01, 1), "cooldown_min": (0, 1440)}
 INTS = {"max_positions", "virt_positions", "max_trades_day", "lookback", "cooldown_min"}
@@ -135,6 +135,11 @@ def signals(candles, s):
     return out
 
 
+def over_limit(day, s):
+    """Dagelijkse verliesgrens bereikt? 0 = geen grens."""
+    return s["daily_loss_pct"] > 0 and day["pnl"] <= -day["start"] * s["daily_loss_pct"] / 100
+
+
 def notional(eq, stop_pct, s, market_lev, used=0.0, slots=1):
     """Positiegrootte in USD. Begrensd door risico, hefboom, marktlimiet, max. positie en liquidatie."""
     maint = 0.5 / market_lev                               # voorzichtige schatting onderhoudsmarge
@@ -168,7 +173,10 @@ class Scanner:
         self._market, self._local = market, threading.local()   # marktdata altijd van mainnet
         self.lock = threading.RLock()                           # orders en posities
         self.pool = ThreadPoolExecutor(4)
-        self.settings = clamp(self._load(self.settings_file, {}))
+        saved = self._load(self.settings_file, {})
+        if saved.get("v", 1) < 2:                           # v4.0.3: dagelijkse verliesgrens staat uit tenzij je ze zelf aanzet
+            saved["daily_loss_pct"] = 0
+        self.settings = clamp(saved)
         st = self._load(self.state_file, {})
         self.positions = {key_of(k.removesuffix(VIRT), p["real"]): p for k, p in st.get("positions", {}).items()}
         self.bank = st.get("bank")                 # virtuele rekening
@@ -209,14 +217,14 @@ class Scanner:
     def update_settings(self, new):
         with self.lock:
             self.settings = clamp(new, self.settings)
-            self._write(self.settings_file, self.settings)
+            self._write(self.settings_file, {**self.settings, "v": 2})
             log.info(f"Scanner-instellingen: {self.settings}")
         return self.settings
 
     def reset_settings(self):
         with self.lock:
             self.settings = clamp({"mode": self.settings["mode"]})
-            self._write(self.settings_file, self.settings)
+            self._write(self.settings_file, {**self.settings, "v": 2})
         return self.settings
 
     def reset_bank(self):
@@ -367,7 +375,7 @@ class Scanner:
             tag = "" if real else " (virtueel)"
             if day["trades"] >= s["max_trades_day"]:
                 return self.event("OVERSLAAN", f"{base_of(name)}: max. trades vandaag bereikt{tag}")
-            halted = day["pnl"] <= -day["start"] * s["daily_loss_pct"] / 100
+            halted = over_limit(day, s)
             if main:
                 self.st["halted"] = halted
             if halted:
@@ -681,7 +689,7 @@ def simulate(data, levs, s, fee=FEE, slip=0.0003, start=1000.0):
         settle(when)
         day = days.setdefault(when // 86_400_000, {"n": 0, "pnl": 0.0, "start": eq})
         if (eq < 10 or len(open_) >= s["max_positions"] or cool.get(name, 0) > when or day["n"] >= s["max_trades_day"]
-                or day["pnl"] <= -day["start"] * s["daily_loss_pct"] / 100 or any(t["id"] == name for t in open_)):
+                or over_limit(day, s) or any(t["id"] == name for t in open_)):
             continue
         cs, long, d = data[name], g["side"] == "buy", 1 if g["side"] == "buy" else -1
         entry = cs[j]["o"] * (1 + d * slip)

@@ -135,6 +135,18 @@ def test_leverage_is_shared_over_slots():
     assert S.notional(200, .004, s, 50, 0, 1) == pytest.approx(2000)    # één plek: ongewijzigd 10x
 
 
+def test_daily_loss_limit_is_off_by_default_and_migrated():
+    sc, a = make()
+    today = S.datetime.now(S.timezone.utc).date().isoformat()
+    for k in ("real", "virt"):
+        sc.day[k] = {"date": today, "start": 1000, "trades": 1, "pnl": -600}
+    sc.scan()
+    assert set(sc.positions) == {NAME, NAME + S.VIRT} and not sc.st["halted"]
+    load = lambda: S.Scanner(Eng(), sc.dir, "testnet", api=a, market=a).settings["daily_loss_pct"]
+    sc._write(sc.settings_file, {"daily_loss_pct": 10}); assert load() == 0      # oude opgeslagen grens
+    sc.update_settings({"daily_loss_pct": 15}); assert load() == 15               # zelf aangezet blijft staan
+
+
 def test_quantize():
     assert S.quantize(1.2349, .001, S.ROUND_FLOOR) == 1.234
     assert S.quantize(0.00000123456, 1e-8) == 0.00000123
@@ -184,7 +196,7 @@ def test_filters_and_pause():
     sc, a = make(); sc.update_settings({"mode": "signaal"}); sc.scan(); assert sc.positions; assert not real(sc)
     sc, a = make(); a.eq = 0.0; sc.scan(); assert not real(sc) and not a.calls
     sc, a = make(); a.cs = a.cs[:-1]; sc.scan(); assert not real(sc)              # geen verse candle
-    sc, a = make(); sc.day["real"] = {"date": S.datetime.now(S.timezone.utc).date().isoformat(), "start": 1000, "trades": 1, "pnl": -150}
+    sc, a = make(daily_loss_pct=10); sc.day["real"] = {"date": S.datetime.now(S.timezone.utc).date().isoformat(), "start": 1000, "trades": 1, "pnl": -150}
     sc.scan(); assert not real(sc) and sc.st["halted"]
 
 

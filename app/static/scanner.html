@@ -152,7 +152,7 @@ async function api(p, body) {
   const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j;
 }
 const F = [['risk_pct', 'Risico per trade (%)', 'Verlies van je rekening als de stop geraakt wordt'], ['max_leverage', 'Max. hefboom (x)', 'Totaal, gelijk verdeeld over de plekken'],
-  ['max_position_usd', 'Max. positie ($)', ''], ['max_positions', 'Max. echte posities tegelijk', ''], ['virt_positions', 'Max. virtuele posities tegelijk', 'Eén vastzittende trade houdt de rest zo niet tegen'], ['max_trades_day', 'Max. trades per dag', ''], ['daily_loss_pct', 'Dagelijkse verliesgrens (%)', 'Daarna geen nieuwe trades tot 00:00 UTC'],
+  ['max_position_usd', 'Max. positie ($)', ''], ['max_positions', 'Max. echte posities tegelijk', ''], ['virt_positions', 'Max. virtuele posities tegelijk', 'Eén vastzittende trade houdt de rest zo niet tegen'], ['max_trades_day', 'Max. trades per dag', ''], ['daily_loss_pct', 'Dagelijkse verliesgrens (%)', '0 = geen grens. Anders geen nieuwe trades meer tot 00:00 UTC'],
   ['lookback', 'Bereik (candles van 5m)', '24 = 2 uur'], ['vol_mult', 'Volume minstens (x gemiddelde)', ''], ['sl_atr', 'Stop (x ATR)', ''], ['min_stop_pct', 'Stop minstens (%)', 'Dichter bij is vooral betalen voor kosten'],
   ['tp_r', 'Target (x stopafstand)', ''], ['min_volume_musd', 'Min. dagvolume (miljoen $)', ''], ['max_spread_pct', 'Max. spread (%)', ''], ['cooldown_min', 'Wachttijd per markt (min)', 'Na een gesloten trade']];
 function buildForm() {
