@@ -1,5 +1,15 @@
 # Changelog
 
+## 3.0.0
+
+- Nieuw: **Markt-scanner** (`/scanner`). Scant bij elke gesloten 5m-candle alle USDC-perpetuals op Deribit (crypto, memecoins, aandelen, goud, olie) op een uitbraak uit het 2-uursbereik met minstens 2x het gemiddelde volume.
+- Hefboom tot 20x, begrensd door de limiet van elke markt, je risico per trade en de afstand tot liquidatie.
+- Stop (markprijs) en target staan als reduce-only orders op Deribit. Geen tijdstop. Lukt de stop niet, dan wordt de positie meteen gesloten.
+- Staat standaard op **Virtueel**; Handelen zet je zelf aan. Vraagt USDC (of cross collateral) op je Deribit-rekening.
+- Backtest over meerdere markten met kosten, twee helften en resultaat per markt.
+- NOODSTOP sluit nu ook alle scannerposities.
+- Fix: een order wordt na een netwerkfout niet meer automatisch herhaald (kon een dubbele positie geven).
+
 ## 2.3.3
 - FIX: orders tijdens de dagelijkse Deribit-settlement (08:00 UTC = 09:00 Belgische tijd) faalden met
   10041 "settlement_in_progress". Tijdelijke fouten (settlement, te veel verzoeken, volle wachtrij)

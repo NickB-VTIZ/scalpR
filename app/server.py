@@ -14,6 +14,7 @@ import backtest
 import strategies
 import tweets
 import optimize
+import scanner as scanner_mod
 import engine as engine_mod
 from engine import LOG_BUFFER, MODE, TICK_SECONDS, Engine, read_signals, read_trades, setup_logging, strategy_stats
 
@@ -46,6 +47,7 @@ class SessionInterface(SecureCookieSessionInterface):
 app.session_interface = SessionInterface()
 
 engine = Engine()
+scanner = scanner_mod.Scanner(engine, os.getenv("DATA_DIR", "/data"), MODE)
 backtest_state = {"running": False, "result": None, "error": None}
 fails = {}
 
@@ -163,11 +165,13 @@ def close_position():
 @app.post("/api/panic")
 @auth
 def panic():
-    try:
-        engine.panic()
-        return jsonify(ok=True)
-    except Exception as e:
-        return jsonify(error=str(e)), 500
+    errs = []                       # BTC-positie én scanner-posities; de ene fout mag de andere niet blokkeren
+    for fn in (engine.panic, scanner.panic):
+        try:
+            fn()
+        except Exception as e:
+            errs.append(str(e))
+    return (jsonify(error="; ".join(errs)), 500) if errs else jsonify(ok=True)
 
 
 @app.post("/api/offers/take")
@@ -412,6 +416,83 @@ def tweets_analyse():
     return _tweet_job(fn)
 
 
+# ---------- markt-scanner ----------
+scan_bt = {"running": False, "progress": None, "result": None, "error": None}
+
+
+@app.get("/scanner")
+def scanner_page():
+    return send_from_directory("static", "scanner.html" if session.get("ok") else "login.html")
+
+
+@app.get("/api/scanner")
+@auth
+def scanner_view():
+    return jsonify({**scanner.view(), "csrf": session["csrf"], "engine_running": engine.st["running"]})
+
+
+@app.get("/api/scanner/chart")
+@auth
+def scanner_chart():
+    try:
+        return jsonify(scanner.chart(request.args.get("id", "")))
+    except Exception as e:
+        return jsonify(error=str(e)), 502
+
+
+@app.post("/api/scanner/settings")
+@auth
+def scanner_settings():
+    b = request.get_json(force=True)
+    return jsonify(scanner.reset_settings() if b.get("reset") else scanner.update_settings(b))
+
+
+@app.post("/api/scanner/close")
+@auth
+def scanner_close():
+    try:
+        scanner.close(str(request.get_json(force=True).get("id")))
+        return jsonify(ok=True)
+    except Exception as e:
+        return jsonify(error=str(e)), 400
+
+
+@app.post("/api/scanner/reset-bank")
+@auth
+def scanner_reset_bank():
+    scanner.reset_bank()
+    return jsonify(ok=True)
+
+
+@app.post("/api/scanner/backtest")
+@auth
+def scanner_backtest():
+    if scan_bt["running"]:
+        return jsonify(error="er loopt al een backtest"), 409
+    b = request.get_json(force=True)
+    days, top = min(max(int(b.get("days", 30)), 3), 180), min(max(int(b.get("top", 30)), 1), 60)
+    scan_bt.update(running=True, result=None, error=None, progress="start")
+
+    def job():
+        try:
+            scan_bt["result"] = scanner_mod.run_backtest(
+                scanner, days, top, lambda m: scan_bt.update(progress=m), CACHE_DIR)
+        except Exception as e:
+            log.exception("scanner-backtest")
+            scan_bt["error"] = str(e)
+        finally:
+            scan_bt.update(running=False, progress=None)
+
+    threading.Thread(target=job, daemon=True).start()
+    return jsonify(ok=True)
+
+
+@app.get("/api/scanner/backtest")
+@auth
+def scanner_backtest_result():
+    return jsonify(scan_bt)
+
+
 def market_refresher():
     """Houdt prijs/positie/equity actueel voor de UI, ook als de engine gepauzeerd is."""
     while True:
@@ -423,6 +504,8 @@ def market_refresher():
 
 
 threading.Thread(target=market_refresher, daemon=True).start()
+if os.getenv("SCANNER_LOOP", "true") == "true":      # tests zetten dit uit
+    threading.Thread(target=scanner.loop, daemon=True).start()
 if os.getenv("AUTOSTART", "false") == "true":
     engine.start()
 log.info(f"Webinterface klaar (MODE={MODE})")

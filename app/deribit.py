@@ -54,6 +54,8 @@ class Deribit:
             self._auth()
             headers["Authorization"] = f"Bearer {self._token}"
         last, attempt, waited = None, 0, 0.0
+        if method in ("private/buy", "private/sell"):
+            retries = 1   # na een time-out kan de order wél aangekomen zijn: herhalen = dubbele positie
         while True:
             try:
                 r = self.session.get(f"{self.base}/{method}", params=params,
@@ -133,3 +135,41 @@ class Deribit:
             "instrument_name": instrument, "amount": amount, "type": "limit",
             "price": price, "reduce_only": reduce_only, "label": label,
         }, private=True)
+
+    # ---------- markt-scanner (lineaire USDC-perpetuals) ----------
+    def linear_perps(self):
+        r = self._call("public/get_instruments", {"currency": "USDC", "kind": "future", "expired": False})
+        return {i["instrument_name"]: i for i in r
+                if i["instrument_name"].endswith("-PERPETUAL") and i.get("instrument_type") == "linear"}
+
+    def summaries(self):
+        r = self._call("public/get_book_summary_by_currency", {"currency": "USDC", "kind": "future"})
+        return {x["instrument_name"]: x for x in r if x["instrument_name"].endswith("-PERPETUAL")}
+
+    def usdc_account(self):
+        """(equity, vrije marge) in USD. Met cross collateral telt het totale onderpand mee."""
+        a = self._call("private/get_account_summary", {"currency": "USDC"}, private=True)
+        eq = a.get("equity") or 0.0
+        if a.get("cross_collateral_enabled") and a.get("total_equity_usd") is not None:
+            eq = a["total_equity_usd"]
+        return eq, a.get("available_funds") or 0.0
+
+    def usdc_positions(self):
+        r = self._call("private/get_positions", {"currency": "USDC", "kind": "future"}, private=True)
+        return {x["instrument_name"]: x for x in r if x.get("size")}
+
+    def close_position(self, instrument):
+        return self._call("private/close_position", {"instrument_name": instrument, "type": "market"}, private=True)
+
+    def user_trades(self, instrument, start_ms):
+        r = self._call("private/get_user_trades_by_instrument_and_time", {
+            "instrument_name": instrument, "start_timestamp": int(start_ms),
+            "end_timestamp": int(time.time() * 1000), "count": 1000}, private=True)
+        return r.get("trades", [])
+
+    def stop_mark(self, side, instrument, amount, trigger_price, label="scanner-sl"):
+        """Stop op de markprijs: op dunne markten kan één losse trade de last_price doen uitschieten."""
+        return self._call(f"private/{side}", {
+            "instrument_name": instrument, "amount": amount, "type": "stop_market",
+            "trigger_price": trigger_price, "trigger": "mark_price",
+            "reduce_only": True, "label": label}, private=True)

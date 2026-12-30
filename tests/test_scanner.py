@@ -1,0 +1,225 @@
+"""Scanner: signaal, grootte, orders (nep-Deribit), foutpaden en backtest."""
+import os
+import random
+import sys
+import tempfile
+import time
+
+import pytest
+
+sys.path.insert(0, os.path.dirname(__file__))
+import test_app as T  # noqa: E402  (zet omgeving + sys.path)
+import deribit  # noqa: E402
+import scanner as S  # noqa: E402
+
+NAME = "SOL_USDC-PERPETUAL"
+SPEC = {"instrument_name": NAME, "state": "open", "instrument_type": "linear", "min_trade_amount": 0.1,
+        "tick_size": 0.01, "tick_size_steps": [], "max_leverage": 50, "underlying_type": "crypto"}
+
+
+def flat(n=60, px=100.0, t0=None):
+    t0 = t0 or (int(time.time() // 300) * 300_000 - n * 300_000)
+    return [{"t": t0 + i * 300_000, "o": px, "h": px + .2, "l": px - .2, "c": px, "v": 10.0} for i in range(n)]
+
+
+def breakout(up=True, vol=30.0):
+    cs = flat()
+    d = 1 if up else -1
+    cs[-1].update(c=100 + .5 * d, h=100.5 if up else 100.2, l=99.8 if up else 99.5, v=vol)
+    return cs
+
+
+class Api:
+    """Nep-Deribit met posities, orders en fills."""
+    def __init__(self, cs=None):
+        self.cs, self.pos, self.fills, self.orders, self.calls = cs or breakout(), {}, [], [], []
+        self.fail_stop = self.timeout = False
+        self.eq, self.px = 1000.0, None
+    def last(self): return self.px or self.cs[-1]["c"]
+    def linear_perps(self): return {NAME: SPEC}
+    def summaries(self):
+        p = self.last()
+        return {NAME: {"bid_price": p - .01, "ask_price": p + .01, "volume_usd": 5e8}}
+    def candles(self, n, res, a=None, b=None): return [dict(c) for c in self.cs if a is None or c["t"] >= a]
+    def ticker(self, n): return {"best_bid_price": self.last() - .01, "best_ask_price": self.last() + .01}
+    def usdc_account(self): return self.eq, self.eq
+    def usdc_positions(self): return {k: {"instrument_name": k, "size": v, "mark_price": self.last(), "floating_profit_loss": 1.0}
+                                      for k, v in self.pos.items() if v}
+    def fill(self, side, n, amt, px):
+        self.pos[n] = round(self.pos.get(n, 0) + (amt if side == "buy" else -amt), 8)
+        self.fills.append({"direction": side, "amount": amt, "price": px, "fee": amt * px * .00035})
+    def market(self, side, n, amt, **k):
+        self.calls.append(("market", side, amt)); self.fill(side, n, amt, self.last())
+        if self.timeout: raise deribit.DeribitError("netwerkfout")
+        return {"order": {"filled_amount": amt, "average_price": self.last()}}
+    def stop_mark(self, side, n, amt, trig, **k):
+        if self.fail_stop: raise deribit.DeribitError("stop geweigerd")
+        self.orders.append(("sl", side, amt, trig))
+    def limit(self, side, n, amt, px, **k): self.orders.append(("tp", side, amt, px))
+    def close_position(self, n):
+        a = self.pos[n]; self.fill("sell" if a > 0 else "buy", n, abs(a), self.last())
+    def cancel_all(self, n): self.orders.clear()
+    def user_trades(self, n, start): return list(self.fills)
+
+
+class Eng:
+    def __init__(self): self.st, self.state = {"running": True, "equity_usd": 1000.0}, {}
+
+
+def make(mode="testnet", cs=None, **settings):
+    a = Api(cs)
+    sc = S.Scanner(Eng(), tempfile.mkdtemp(), mode, api=a, market=a)
+    sc.update_settings({"mode": "handelen", **settings})
+    return sc, a
+
+
+def brute(cs, s, i):
+    n = s["lookback"]; w = cs[i - n:i]
+    hi, lo, avg = max(c["h"] for c in w), min(c["l"] for c in w), sum(c["v"] for c in w) / n
+    side = "buy" if cs[i]["c"] > hi else "sell" if cs[i]["c"] < lo else None
+    return side, hi, lo, cs[i]["v"] / avg >= s["vol_mult"]
+
+
+def walk(n, seed, t0=1_700_000_000_000 // 300_000 * 300_000):
+    r, p, out = random.Random(seed), 100.0, []
+    for i in range(n):
+        c = p * (1 + r.gauss(0, .002))
+        out.append({"t": t0 + i * 300_000, "o": p, "h": max(p, c) * (1 + abs(r.gauss(0, .0005))),
+                    "l": min(p, c) * (1 - abs(r.gauss(0, .0005))), "c": c, "v": r.lognormvariate(0, .8)})
+        p = c
+    return out
+
+
+def test_signals_match_bruteforce_and_do_not_look_ahead():
+    s, cs = S.clamp({}), walk(1500, 1)
+    out = S.signals(cs, s)
+    assert sum(1 for x in out if x) > 50
+    for i in range(24, len(cs)):
+        side, hi, lo, ok = brute(cs, s, i)
+        assert (out[i]["side"] if out[i] else None) == side
+        if side:
+            assert (out[i]["hi"], out[i]["lo"], out[i]["ok"]) == (hi, lo, ok)
+    assert S.signals(cs[:700], s) == out[:700]          # latere data verandert niets aan eerdere signalen
+
+
+def test_leverage_capped_at_20_and_market_limit():
+    s = S.clamp({"max_leverage": 99, "risk_pct": 10, "max_position_usd": 50000, "min_stop_pct": .1})
+    assert s["max_leverage"] == 20
+    assert S.notional(1000, .001, s, 50) <= 20_000
+    assert S.notional(1000, .001, s, 10) <= 8_000        # Deribit laat hier maar 10x toe
+    assert S.notional(1000, .001, s, 50, used=19_500) <= 500
+    assert S.notional(1000, .04, S.clamp({}), 50) == pytest.approx(1000)     # 4% risico, 4% stop = 1x
+    for stop in (.004, .01, .03):                        # liquidatie altijd voorbij de stop
+        lev = S.notional(1000, stop, s, 25) / 1000
+        assert 1 / lev - .5 / 25 > stop
+
+
+def test_quantize():
+    assert S.quantize(1.2349, .001, S.ROUND_FLOOR) == 1.234
+    assert S.quantize(0.00000123456, 1e-8) == 0.00000123
+    assert S.quantize(0.3, .1, S.ROUND_FLOOR) == 0.3
+    assert S.group_of("DOGE_USDC-PERPETUAL") == "meme" and S.group_of("NEW_USDC-PERPETUAL", {"underlying_type": "equity"}) == "overig"
+
+
+@pytest.mark.parametrize("up", [True, False])
+def test_real_trade_places_stop_and_target_then_books_exact_pnl(up):
+    sc, a = make(cs=breakout(up), max_position_usd=50000)
+    sc.scan()
+    p = sc.positions[NAME]
+    assert p["real"] and p["side"] == ("buy" if up else "sell") and p["lev"] <= 20
+    kinds = {o[0]: o for o in a.orders}
+    assert set(kinds) == {"sl", "tp"} and all(o[1] == ("sell" if up else "buy") and o[2] == p["amount"] for o in a.orders)
+    assert (p["sl"] < p["entry"] < p["tp"]) if up else (p["tp"] < p["entry"] < p["sl"])
+    assert abs(p["usd"] * abs(p["entry"] - p["sl"]) / p["entry"] - 40) < 1.5      # 4% van $1000
+    a.px = p["tp"]; a.fill("sell" if up else "buy", NAME, p["amount"], p["tp"])   # Deribit voert target uit
+    sc.monitor()
+    t = sc.trades[-1]
+    fees = sum(f["fee"] for f in a.fills)
+    assert t["reason"] == "target" and t["pnl"] == pytest.approx(p["amount"] * abs(p["tp"] - p["entry"]) - fees, abs=.01)
+    assert not sc.positions and not a.orders
+
+
+@pytest.mark.parametrize("flaw", ["fail_stop", "timeout"])
+def test_never_leaves_position_without_stop(flaw, monkeypatch):
+    monkeypatch.setattr(S.time, "sleep", lambda s: None)
+    sc, a = make()
+    setattr(a, flaw, True)
+    sc.scan()
+    assert not a.usdc_positions() and not sc.positions
+    assert any(e["kind"] == "FOUT" for e in sc.events)
+
+
+def test_api_error_does_not_book_phantom_exit():
+    sc, a = make()
+    sc.scan()
+    a.usdc_positions = lambda: (_ for _ in ()).throw(deribit.DeribitError("weg"))
+    sc.tick(now=299.0)
+    assert NAME in sc.positions and sc.st["error"]
+
+
+def test_filters_and_pause():
+    sc, a = make(cs=breakout(vol=15.0)); sc.scan(); assert not sc.positions           # te weinig volume
+    sc, a = make(min_volume_musd=900); sc.scan(); assert not sc.positions
+    sc, a = make(); sc.engine.st["running"] = False; sc.scan(); assert not sc.positions
+    sc, a = make(); a.eq = 0.0; sc.scan(); assert not sc.positions and not a.calls
+    sc, a = make(); a.cs = a.cs[:-1]; sc.scan(); assert not sc.positions              # geen verse candle
+    sc, a = make(); sc.day["real"] = {"date": S.datetime.now(S.timezone.utc).date().isoformat(), "start": 1000, "trades": 1, "pnl": -150}
+    sc.scan(); assert not sc.positions and sc.st["halted"]
+
+
+def test_virtual_mode_never_sends_orders_and_survives_restart():
+    sc, a = make(); sc.update_settings({"mode": "signaal"}); sc.scan()
+    p = sc.positions[NAME]
+    assert not p["real"] and not a.calls
+    again = S.Scanner(Eng(), sc.dir, "testnet", api=a, market=a)
+    assert again.positions[NAME]["entry"] == p["entry"] and again.settings["mode"] == "signaal"
+    nxt = p["t"] // 300_000 * 300_000 + 300_000
+    a.cs = a.cs + [{"t": nxt, "o": 100, "h": 100.1, "l": p["sl"] - 1, "c": 99, "v": 5}]
+    again.monitor()
+    assert again.trades[-1]["reason"] == "stop" and again.bank < again.bank_start and not a.calls
+
+
+def test_does_not_touch_manually_opened_position():
+    sc, a = make(); a.pos[NAME] = 3.0
+    sc.scan()
+    assert not sc.positions and not a.calls and a.pos[NAME] == 3.0
+
+
+def test_panic_closes_and_manual_close():
+    sc, a = make(); sc.scan(); sc.panic()
+    assert not a.usdc_positions() and not sc.positions and sc.trades[-1]["reason"] == "noodstop"
+
+
+def test_orders_are_not_retried_after_network_error(monkeypatch):
+    import requests
+    n = []
+    api = deribit.Deribit("a", "b"); api._token, api._token_exp = "x", time.time() + 999
+    api.session = type("X", (), {"get": lambda self, *a, **k: (n.append(1), (_ for _ in ()).throw(requests.Timeout()))[1]})()
+    monkeypatch.setattr(deribit.time, "sleep", lambda s: None)
+    with pytest.raises(deribit.DeribitError):
+        api.market("buy", NAME, 1)
+    assert len(n) == 1
+
+
+def test_portfolio_backtest_rules():
+    data = {f"M{k}": walk(4000, k) for k in range(6)}
+    levs = {k: 25 for k in data}
+    s = S.clamp({"max_positions": 2})
+    r = S.simulate(data, levs, s)
+    assert len(r["trades"]) > 30
+    for t in r["trades"]:
+        assert t["lev"] <= 20 and sum(1 for u in r["trades"] if u["t"] <= t["t"] <= u["exit_t"]) <= 3
+    assert r["eq"] == pytest.approx(r["start"] + sum(t["pnl"] for t in r["trades"]), rel=1e-6)
+    free = S.simulate(data, levs, s, fee=0, slip=0)
+    assert free["costs"] == 0 and r["costs"] > 0
+
+
+def test_scanner_page_and_api():
+    cl, csrf = T.login()
+    assert b"Markt-scanner" in cl.get("/scanner").data
+    d = cl.get("/api/scanner").get_json()
+    assert d["settings"]["mode"] == "signaal" and d["settings"]["max_leverage"] == 20
+    r = cl.post("/api/scanner/settings", json={"max_leverage": 40, "groups": {"overig": False}}, headers={"X-CSRF": csrf}).get_json()
+    assert r["max_leverage"] == 20 and r["groups"]["overig"] is False
+    assert cl.post("/api/scanner/settings", json={}).status_code == 403
+    assert T.server.app.test_client().get("/api/scanner").status_code == 401

@@ -1,0 +1,682 @@
+"""Markt-scanner: 2-uurs-uitbraak met volumebevestiging op alle USDC-perpetuals van Deribit.
+
+Signaal (op een GESLOTEN 5m-candle):
+  long  = slot boven het hoogste punt van de vorige 24 candles (2 uur)
+  short = slot onder het laagste punt
+  en volume van die candle >= 2x het gemiddelde van de vorige 24 candles.
+Uitstap: stop en target (reduce-only orders op Deribit), of handmatig. Geen tijdstop.
+
+Los van de BTC-strategieën: andere contracten (USDC i.p.v. BTC-marge), eigen posities, eigen limieten.
+Start/Pauze en de NOODSTOP van scalpR gelden ook hier.
+"""
+import json
+import logging
+import math
+import os
+import threading
+import time
+from collections import deque
+from concurrent.futures import ThreadPoolExecutor
+from datetime import datetime, timezone
+from decimal import ROUND_FLOOR, ROUND_HALF_UP, Decimal
+
+import backtest
+import notify
+from deribit import Deribit, DeribitError
+
+log = logging.getLogger("scanner")
+
+MODES = ("uit", "signaal", "handelen")
+GROUPS = {"crypto": "Crypto", "meme": "Memecoins", "overig": "Aandelen, goud, olie"}
+MEMES = {"1000BONK", "1000MOG", "1000PEPE", "1000SHIB", "BOME", "CASHCAT", "DOGE", "FARTCOIN", "PENGU",
+         "PNUT", "PUMP", "TRUMP", "WIF"}
+# Terugval als Deribit geen underlying_type meegeeft
+NON_CRYPTO = {"AAPL", "AMD", "AMZN", "ANTH", "ARM", "AVGO", "BE", "BRENTOIL", "CBRS", "CRCL", "CRWV", "DELL", "DRAM",
+              "EURC", "EWY", "GOLD", "GOOGL", "HOOD", "INTC", "KORU", "LITE", "META", "MRVL", "MSFT", "MSTR",
+              "MU", "NBIS", "NVDA", "OPENAI", "ORCL", "PAXG", "PLTR", "QQQ", "SILVER", "SKHY", "SNDK", "SNXX",
+              "SOXL", "SOXS", "SPCX", "SPY", "TSLA", "TSM", "WTIOIL"}
+FEE = 0.0005          # voorzichtig: Deribit rekent standaard 0,035 % taker
+CANDLE = 300_000
+LEV_CAP = min(float(os.getenv("SCANNER_MAX_LEVERAGE", "20")), 50.0)
+POS_CAP = float(os.getenv("SCANNER_MAX_POSITION_USD", "50000"))
+RISK_CAP = max(float(os.getenv("HARD_MAX_RISK_PCT", "10")), 4.0)
+
+DEFAULTS = {"mode": "signaal", "risk_pct": 4.0, "max_leverage": 20.0, "max_position_usd": 5000.0,
+            "max_positions": 1, "max_trades_day": 20, "daily_loss_pct": 10.0,
+            "lookback": 24, "vol_mult": 2.0, "sl_atr": 1.5, "min_stop_pct": 0.4, "tp_r": 2.0,
+            "min_volume_musd": 1.0, "max_spread_pct": 0.10, "cooldown_min": 30,
+            "groups": {"crypto": True, "meme": True, "overig": True}}
+LIMITS = {"risk_pct": (0.1, RISK_CAP), "max_leverage": (1, LEV_CAP), "max_position_usd": (10, POS_CAP),
+          "max_positions": (1, 5), "max_trades_day": (0, 200), "daily_loss_pct": (1, 50),
+          "lookback": (6, 96), "vol_mult": (1, 10), "sl_atr": (0.5, 6), "min_stop_pct": (0.1, 5),
+          "tp_r": (0.3, 10), "min_volume_musd": (0, 1000), "max_spread_pct": (0.01, 1), "cooldown_min": (0, 1440)}
+INTS = {"max_positions", "max_trades_day", "lookback", "cooldown_min"}
+
+
+def clamp(new, base=None):
+    s = {**DEFAULTS, **(base or {})}
+    s["groups"] = {**DEFAULTS["groups"], **s.get("groups", {})}
+    for k, (lo, hi) in LIMITS.items():
+        try:
+            v = float(new.get(k, s[k]))
+        except (TypeError, ValueError):
+            v = float(s[k])
+        if not math.isfinite(v):
+            v = float(DEFAULTS[k])
+        v = min(max(v, lo), hi)
+        s[k] = int(v) if k in INTS else v
+    if new.get("mode") in MODES:
+        s["mode"] = new["mode"]
+    for g in GROUPS:
+        if g in (new.get("groups") or {}):
+            s["groups"][g] = bool(new["groups"][g])
+    return {k: s[k] for k in DEFAULTS}
+
+
+def base_of(name):
+    return name.split("_")[0]
+
+
+def group_of(name, spec=None):
+    b, kind = base_of(name), (spec or {}).get("underlying_type")
+    if b in MEMES:
+        return "meme"
+    if b in NON_CRYPTO or (kind and kind != "crypto"):
+        return "overig"
+    return "crypto"
+
+
+def quantize(x, step, mode=ROUND_HALF_UP):
+    d = Decimal(str(step))
+    return float((Decimal(repr(x)) / d).to_integral_value(rounding=mode) * d)
+
+
+def tick_for(spec, price):
+    t = spec.get("tick_size") or 0.0001
+    for st in spec.get("tick_size_steps") or []:
+        if price >= st["above_price"]:
+            t = max(t, st["tick_size"])
+    return t
+
+
+# ---------------- signaal (live en backtest gebruiken exact dezelfde functie) ----------------
+def signals(candles, s):
+    """Lijst met per candle None of {side, sl, tp, vol, hi, lo}. Enkel verleden data."""
+    n, out = s["lookback"], [None] * len(candles)
+    his, los = deque(), deque()          # monotone deques: hoogste/laagste van de vorige n candles
+    volsum, atr = 0.0, None
+    for i, c in enumerate(candles):
+        prev = candles[i - 1]["c"] if i else c["o"]
+        tr = max(c["h"], prev) - min(c["l"], prev)
+        atr = tr if atr is None else atr + (tr - atr) / 14
+        if i >= max(n, 20):
+            hi, lo, avg = candles[his[0]]["h"], candles[los[0]]["l"], volsum / n
+            ratio = c["v"] / avg if avg > 0 else 0.0
+            side = "buy" if c["c"] > hi else "sell" if c["c"] < lo else None
+            if side:
+                dist = max(s["sl_atr"] * atr, c["c"] * s["min_stop_pct"] / 100)
+                d = 1 if side == "buy" else -1
+                out[i] = {"side": side, "sl": c["c"] - d * dist, "tp": c["c"] + d * dist * s["tp_r"],
+                          "vol": round(ratio, 2), "ok": ratio >= s["vol_mult"], "hi": hi, "lo": lo}
+        while his and candles[his[-1]]["h"] <= c["h"]:
+            his.pop()
+        while los and candles[los[-1]]["l"] >= c["l"]:
+            los.pop()
+        his.append(i); los.append(i); volsum += c["v"]
+        if i >= n:
+            volsum -= candles[i - n]["v"]
+        while his[0] <= i - n:
+            his.popleft()
+        while los[0] <= i - n:
+            los.popleft()
+    return out
+
+
+def notional(eq, stop_pct, s, market_lev, used=0.0):
+    """Positiegrootte in USD. Begrensd door risico, hefboom, marktlimiet, max. positie en liquidatie."""
+    maint = 0.5 / market_lev                               # voorzichtige schatting onderhoudsmarge
+    caps = [eq * s["risk_pct"] / 100 / stop_pct,           # verlies bij de stop = risico %
+            eq * s["max_leverage"] - used,                 # totale hefboom over alle posities
+            eq * market_lev * 0.8,                         # limiet van deze markt, met marge over
+            s["max_position_usd"],
+            eq / (stop_pct * 1.25 + maint)]                # liquidatie moet voorbij de stop liggen
+    return max(0.0, min(caps))
+
+
+class Scanner:
+    def __init__(self, engine, data_dir, mode, api=None, market=None):
+        self.engine, self.dir, self.mode = engine, data_dir, mode
+        self.settings_file = os.path.join(data_dir, "scanner_settings.json")
+        self.state_file = os.path.join(data_dir, "scanner_state.json")
+        self.api = api or Deribit(os.getenv("DERIBIT_CLIENT_ID"), os.getenv("DERIBIT_CLIENT_SECRET"),
+                                  testnet=(mode != "live"))
+        self._market, self._local = market, threading.local()   # marktdata altijd van mainnet
+        self.lock = threading.RLock()                           # orders en posities
+        self.pool = ThreadPoolExecutor(4)
+        self.settings = clamp(self._load(self.settings_file, {}))
+        st = self._load(self.state_file, {})
+        self.positions = st.get("positions", {})   # instrument -> positie (real: bool)
+        self.bank = st.get("bank")                 # virtuele rekening
+        self.bank_start = st.get("bank_start")
+        self.curve = st.get("curve", [])
+        self.trades = st.get("trades", [])
+        self.events = deque(st.get("events", []), maxlen=200)
+        self.hist = deque(st.get("hist", []), maxlen=288)       # signalen per 5 minuten
+        self.day = st.get("day", {})
+        self.cool = st.get("cool", {})
+        self.specs, self.trade_specs, self.specs_t = {}, {}, 0
+        self.candles, self.summ, self.radar = {}, {}, []
+        self.st = {"last_scan": None, "scan_s": None, "error": None, "markets": 0, "eligible": 0,
+                   "equity": None, "free": None, "halted": False}
+        self.last_boundary = 0
+
+    # ---------- opslag ----------
+    @staticmethod
+    def _load(path, default):
+        try:
+            with open(path) as f:
+                return json.load(f)
+        except Exception:
+            return default
+
+    def _write(self, path, obj):
+        tmp = path + ".tmp"
+        with open(tmp, "w") as f:
+            json.dump(obj, f)
+        os.replace(tmp, path)
+
+    def save(self):
+        self._write(self.state_file, {
+            "positions": self.positions, "bank": self.bank, "bank_start": self.bank_start,
+            "curve": self.curve[-1000:], "trades": self.trades[-500:], "events": list(self.events),
+            "hist": list(self.hist), "day": self.day, "cool": self.cool})
+
+    def update_settings(self, new):
+        with self.lock:
+            self.settings = clamp(new, self.settings)
+            self._write(self.settings_file, self.settings)
+            log.info(f"Scanner-instellingen: {self.settings}")
+        return self.settings
+
+    def reset_settings(self):
+        with self.lock:
+            self.settings = clamp({"mode": self.settings["mode"]})
+            self._write(self.settings_file, self.settings)
+        return self.settings
+
+    def reset_bank(self):
+        """Virtuele rekening opnieuw beginnen. Echte posities en echte trades blijven staan."""
+        with self.lock:
+            self.positions = {k: p for k, p in self.positions.items() if p["real"]}
+            self.trades = [t for t in self.trades if t["real"]]
+            self.bank = self.bank_start = None
+            self.curve = []
+            self.save()
+
+    # ---------- hulp ----------
+    def real_mode(self):
+        return self.mode in ("testnet", "live") and self.settings["mode"] == "handelen"
+
+    def running(self):
+        return bool(self.engine.st.get("running")) and self.settings["mode"] != "uit"
+
+    def event(self, kind, text, pnl=None):
+        self.events.append({"t": int(time.time() * 1000), "kind": kind, "text": text, "pnl": pnl})
+        log.info(f"{kind} {text}")
+
+    def _md(self):
+        if self._market:
+            return self._market
+        if not hasattr(self._local, "api"):
+            self._local.api = Deribit(testnet=False)
+        return self._local.api
+
+    def equity(self, real):
+        if real:
+            eq, free = self.api.usdc_account()
+            self.st.update(equity=eq, free=free)
+            return eq
+        if self.bank is None:
+            self.bank = self.bank_start = float(self.engine.st.get("equity_usd") or 10_000.0)
+            self.curve = [[int(time.time() * 1000), round(self.bank, 2)]]
+        return self.bank
+
+    def _roll_day(self, real, eq):
+        today, key = datetime.now(timezone.utc).date().isoformat(), "real" if real else "virt"
+        d = self.day.get(key)
+        if not d or d["date"] != today:
+            d = self.day[key] = {"date": today, "start": eq, "trades": 0, "pnl": 0.0}
+        return d
+
+    def refresh_specs(self):
+        if time.time() - self.specs_t < 3600 and self.specs:
+            return
+        self.specs = self._md().linear_perps()
+        self.trade_specs = self.api.linear_perps() if self.mode == "testnet" else self.specs
+        self.specs_t = time.time()
+
+    def eligible(self):
+        """Markten die open zijn, in een gekozen groep zitten, genoeg volume en een krappe spread hebben."""
+        out, s = [], self.settings
+        for name, x in self.summ.items():
+            sp, b, a = self.specs.get(name), x.get("bid_price"), x.get("ask_price")
+            if not sp or not b or not a or sp.get("state", "open") != "open":
+                continue
+            vol = x.get("volume_usd") or x.get("volume_notional") or 0
+            spread = (a - b) / ((a + b) / 2) * 100
+            if s["groups"][group_of(name, sp)] and vol >= s["min_volume_musd"] * 1e6 and spread <= s["max_spread_pct"]:
+                out.append((vol, name))
+        return [n for _, n in sorted(out, reverse=True)]
+
+    def _fetch(self, name):
+        end = int(time.time() * 1000)
+        n = self.settings["lookback"] + 90
+        return name, self._md().candles(name, "5", end - n * CANDLE, end)
+
+    # ---------- scan ----------
+    def scan(self):
+        t0 = time.time()
+        self.refresh_specs()
+        self.summ = self._md().summaries()
+        names = self.eligible()
+        cut = int(t0 // 300 * 300_000)                       # candles die vóór deze grens startten, zijn gesloten
+        found, radar, failed = [], [], 0
+        futs = [self.pool.submit(self._fetch, n) for n in names]
+        for f in futs:
+            try:
+                name, cs = f.result()
+            except Exception as e:
+                failed += 1
+                log.warning(f"candles ophalen mislukt: {e}")
+                continue
+            closed = [c for c in cs if c["t"] < cut]
+            if len(closed) < self.settings["lookback"] + 2:
+                continue
+            self.candles[name] = cs
+            sig, n = signals(closed, self.settings)[-1], self.settings["lookback"]
+            win, px = closed[-n:], closed[-1]["c"]
+            hi, lo = max(c["h"] for c in win), min(c["l"] for c in win)
+            hour = closed[-13]["c"] if len(closed) > 13 else closed[0]["c"]
+            avg = sum(c["v"] for c in closed[-n - 1:-1]) / n
+            x = self.summ[name]
+            radar.append({"id": name, "base": base_of(name), "group": group_of(name, self.specs[name]),
+                          "price": px, "hour": round((px / hour - 1) * 100, 2),
+                          "pos": round((px - lo) / (hi - lo) * 100, 1) if hi > lo else 50.0,
+                          "vol": round(closed[-1]["v"] / avg, 2) if avg > 0 else 0,
+                          "musd": round((x.get("volume_usd") or x.get("volume_notional") or 0) / 1e6, 2),
+                          "lev": self.specs[name].get("max_leverage") or 10,
+                          "signal": sig["side"] if sig else None, "ok": bool(sig and sig["ok"])})
+            fresh = closed[-1]["t"] == cut - CANDLE          # geen trade in de laatste candle = geen signaal
+            if sig and fresh:
+                found.append((name, sig))
+        self.radar = radar
+        self.hist.append({"t": cut, "all": len(found), "ok": sum(1 for _, s in found if s["ok"])})
+        self.st.update(last_scan=int(time.time() * 1000), scan_s=round(time.time() - t0, 1),
+                       markets=len(self.specs), eligible=len(names), failed=failed)
+        good = sorted((x for x in found if x[1]["ok"]), key=lambda x: -x[1]["vol"])
+        for name, sig in good:
+            self.event("UITBRAAK", f"{base_of(name)} sloot {'boven 2u-hoog' if sig['side'] == 'buy' else 'onder 2u-laag'}"
+                                   f", volume {sig['vol']:.1f}x")
+        for name, sig in good:
+            self.try_enter(name, sig)
+        with self.lock:
+            self.save()
+        return good
+
+    def try_enter(self, name, sig):
+        with self.lock:
+            real, s = self.real_mode(), self.settings
+            if not self.running() or name in self.positions:
+                return
+            mine = [p for p in self.positions.values() if p["real"] == real]
+            if len(mine) >= s["max_positions"]:
+                return
+            if self.cool.get(name, 0) > time.time():
+                return self.event("OVERSLAAN", f"{base_of(name)}: wachttijd na vorige trade")
+            if base_of(name) == "BTC" and real and self.engine.state.get("open_trade"):
+                return self.event("OVERSLAAN", "BTC: de BTC-strategieën hebben al een positie")
+            spec = self.trade_specs.get(name)
+            if real and (not spec or spec.get("state", "open") != "open"):
+                return self.event("OVERSLAAN", f"{base_of(name)}: niet verhandelbaar op {self.mode}")
+            if real and name in self.api.usdc_positions():
+                return self.event("OVERSLAAN", f"{base_of(name)}: er staat al een manuele positie open")
+            eq = self.equity(real)
+            day = self._roll_day(real, eq)
+            if day["trades"] >= s["max_trades_day"]:
+                return self.event("OVERSLAAN", f"{base_of(name)}: max. trades vandaag bereikt")
+            self.st["halted"] = day["pnl"] <= -day["start"] * s["daily_loss_pct"] / 100
+            if self.st["halted"]:
+                return self.event("OVERSLAAN", f"{base_of(name)}: dagelijkse verliesgrens bereikt")
+            t = self._md().ticker(name)
+            bid, ask = t.get("best_bid_price"), t.get("best_ask_price")
+            if not bid or not ask or (ask - bid) / bid * 100 > s["max_spread_pct"] * 2:
+                return self.event("OVERSLAAN", f"{base_of(name)}: spread te groot")
+            long = sig["side"] == "buy"
+            px, d = (ask if long else bid), (1 if long else -1)
+            if (px - sig["sl"]) * d <= 0 or (sig["tp"] - px) * d <= (sig["tp"] - sig["sl"]) * d * 0.4:
+                return self.event("OVERSLAAN", f"{base_of(name)}: koers al te ver doorgelopen")
+            p_sl, p_tp = abs(px - sig["sl"]) / px, abs(sig["tp"] - px) / px
+            mlev = (spec or self.specs[name]).get("max_leverage") or 10
+            usd = notional(eq, p_sl, s, mlev, sum(p["usd"] for p in mine))
+            if usd < 10:
+                why = "geen USDC op je Deribit-rekening" if real and eq < 1 else "positie te klein"
+                return self.event("OVERSLAAN", f"{base_of(name)}: {why}")
+            try:
+                pos = self._open_real(name, sig, spec, usd, px, p_sl, p_tp) if real else \
+                    {"amount": usd / px, "entry": px, "sl": px * (1 - d * p_sl), "tp": px * (1 + d * p_tp), "usd": usd}
+            except Exception as e:
+                self.event("FOUT", f"{base_of(name)}: {e}")
+                notify.send(f"scalpR scanner: order {base_of(name)} mislukt – {e}")
+                return
+            now = int(time.time() * 1000)
+            pos.update(real=real, side=sig["side"], t=pos.get("t", now), eq=eq, lev=round(pos["usd"] / eq, 1),
+                       vol=sig["vol"], hi=sig["hi"], lo=sig["lo"], ref=px, mark=px, pnl=0.0,
+                       ref_sl=px * (1 - d * p_sl), ref_tp=px * (1 + d * p_tp))
+            self.positions[name] = pos
+            day["trades"] += 1
+            self.save()
+            txt = f"{base_of(name)} {pos['lev']}x voor ${pos['usd']:,.0f}{'' if real else ' (virtueel)'}"
+            self.event("LONG" if long else "SHORT", txt)
+            notify.send(f"scalpR scanner: {'LONG' if long else 'SHORT'} {txt} @ {pos['entry']:g} "
+                        f"(SL {pos['sl']:g}, TP {pos['tp']:g})")
+
+    def _open_real(self, name, sig, spec, usd, px, p_sl, p_tp):
+        long, side = sig["side"] == "buy", sig["side"]
+        exit_side, d = ("sell" if long else "buy"), (1 if long else -1)
+        ref = px
+        if self.mode == "testnet":                          # testnet-koers wijkt af van mainnet
+            t = self.api.ticker(name)
+            ref = t.get("best_ask_price" if long else "best_bid_price") or t.get("mark_price")
+            if not ref:
+                raise DeribitError("geen koers op testnet")
+        amount = quantize(usd / ref, spec["min_trade_amount"], ROUND_FLOOR)
+        if amount <= 0:
+            raise DeribitError("kleiner dan de minimumorder")
+        start = int(time.time() * 1000) - 2000
+        try:
+            r = self.api.market(side, name, amount, label="scanner")
+            order = r.get("order", {})
+            filled, avg = order.get("filled_amount") or 0, order.get("average_price") or 0
+            if filled <= 0 or avg <= 0:
+                raise DeribitError("order niet uitgevoerd")
+            tick = tick_for(spec, avg)
+            sl, tp = quantize(avg * (1 - d * p_sl), tick), quantize(avg * (1 + d * p_tp), tick)
+            self.api.stop_mark(exit_side, name, filled, sl)
+            self.api.limit(exit_side, name, filled, tp, label="scanner-tp")
+        except Exception:
+            self._emergency_close(name)                     # nooit een positie zonder stop laten staan
+            raise
+        return {"amount": filled, "entry": avg, "sl": sl, "tp": tp, "usd": filled * avg, "t": start}
+
+    def _emergency_close(self, name):
+        for attempt in range(4):
+            try:
+                if name in self.api.usdc_positions():
+                    self.api.close_position(name)
+                self.api.cancel_all(name)
+                if name not in self.api.usdc_positions():
+                    return
+            except Exception as e:
+                log.error(f"noodsluiting {name} poging {attempt + 1}: {e}")
+            time.sleep(1 + attempt)
+        self.event("ALARM", f"{base_of(name)} kon niet gesloten worden – sluit manueel op Deribit!")
+        notify.send(f"⚠️ scalpR scanner: {base_of(name)} staat mogelijk open ZONDER stop. Sluit manueel op Deribit!")
+
+    # ---------- posities bewaken ----------
+    def monitor(self):
+        with self.lock:
+            real = {k: p for k, p in self.positions.items() if p["real"]}
+            virt = {k: p for k, p in self.positions.items() if not p["real"]}
+            if self.mode in ("testnet", "live") and (real or self.settings["mode"] == "handelen"):
+                self.equity(True)
+            if real:
+                live = self.api.usdc_positions()            # bij een API-fout: exception, niets wijzigen
+                for name, p in real.items():
+                    x = live.get(name)
+                    if x:
+                        p.update(mark=x.get("mark_price") or p["mark"], pnl=round(x.get("floating_profit_loss") or 0, 2),
+                                 liq=x.get("estimated_liquidation_price"))
+                    else:
+                        self._book_real(name, p)
+            for name, p in virt.items():
+                start = p["t"] // CANDLE * CANDLE
+                cs = self._md().candles(name, "5", max(start, p.get("seen", start)), int(time.time() * 1000))
+                long, d = p["side"] == "buy", 1 if p["side"] == "buy" else -1
+                hit = None
+                for c in cs:
+                    if c["t"] == start:                     # instapcandle: enkel het slot is zeker ná de instap
+                        c = {**c, "h": max(c["c"], p["entry"]), "l": min(c["c"], p["entry"])}
+                    if (c["l"] <= p["sl"]) if long else (c["h"] >= p["sl"]):
+                        hit = (p["sl"], "stop"); break
+                    if (c["h"] >= p["tp"]) if long else (c["l"] <= p["tp"]):
+                        hit = (p["tp"], "target"); break
+                if cs:
+                    p["seen"], p["mark"] = cs[-1]["t"], cs[-1]["c"]
+                    p["pnl"] = round(p["amount"] * (p["mark"] - p["entry"]) * d, 2)
+                if hit:
+                    self._book_virtual(name, p, *hit)
+            if self.positions or real or virt:
+                self.save()
+
+    def _finish(self, name, p, price, reason, pnl):
+        self.positions.pop(name, None)
+        self.cool[name] = time.time() + self.settings["cooldown_min"] * 60
+        day = self._roll_day(p["real"], p["eq"])
+        day["pnl"] += pnl
+        self.trades.append({"id": name, "base": base_of(name), "side": p["side"], "t": p["t"],
+                            "exit_t": int(time.time() * 1000), "entry": p["entry"], "exit": price, "usd": round(p["usd"], 2),
+                            "lev": p["lev"], "reason": reason, "pnl": round(pnl, 2),
+                            "pct": round(pnl / p["eq"] * 100, 2), "real": p["real"]})
+        self.event("SLUIT", f"{base_of(name)} {'LONG' if p['side'] == 'buy' else 'SHORT'} {p['lev']}x · {reason}"
+                            f"{'' if p['real'] else ' (virtueel)'}", round(pnl, 2))
+        notify.send(f"scalpR scanner: {base_of(name)} gesloten ({reason}) {'+' if pnl >= 0 else '-'}${abs(pnl):.2f}"
+                    f"{'' if p['real'] else ' (virtueel)'}")
+        self.save()
+
+    def _book_virtual(self, name, p, price, reason):
+        d = 1 if p["side"] == "buy" else -1
+        pnl = p["amount"] * (price - p["entry"]) * d - p["amount"] * (price + p["entry"]) * FEE
+        self.bank = max(0.0, (self.bank or p["eq"]) + pnl)
+        self.curve.append([int(time.time() * 1000), round(self.bank, 2)])
+        self._finish(name, p, price, reason, pnl)
+
+    def _book_real(self, name, p, reason=None):
+        """Exacte PnL uit de fills op Deribit: ontvangen - betaald - fees (alles in USDC)."""
+        fills = self.api.user_trades(name, p["t"])
+        cash = sum((1 if f["direction"] == "sell" else -1) * f["amount"] * f["price"] for f in fills)
+        pnl = cash - sum(f.get("fee") or 0 for f in fills)
+        outs = [f for f in fills if f["direction"] != p["side"]]
+        amt = sum(f["amount"] for f in outs)
+        if amt < p["amount"] * 0.999:
+            return                                          # sluitende fill nog niet zichtbaar: volgende ronde
+        price = sum(f["amount"] * f["price"] for f in outs) / amt
+        if not reason:
+            reason = "stop" if abs(price - p["sl"]) < abs(price - p["tp"]) else "target"
+        self.api.cancel_all(name)                           # resterende stop of target opruimen
+        self._finish(name, p, price, reason, pnl)
+
+    def close(self, name, reason="handmatig"):
+        with self.lock:
+            p = self.positions.get(name)
+            if not p:
+                raise RuntimeError("deze positie staat niet (meer) open")
+            if not p["real"]:
+                t = self._md().ticker(name)
+                price = t.get("best_bid_price" if p["side"] == "buy" else "best_ask_price") or p["mark"]
+                return self._book_virtual(name, p, price, reason)
+            if name in self.api.usdc_positions():
+                self.api.close_position(name)
+            self.api.cancel_all(name)
+            for _ in range(5):
+                if name not in self.api.usdc_positions():
+                    return self._book_real(name, p, reason)
+                time.sleep(0.5)
+            raise RuntimeError(f"{base_of(name)} is niet volledig gesloten – controleer op Deribit")
+
+    def panic(self):
+        """Alle echte scanner-posities sluiten. Probeert elke positie, ook als er één mislukt."""
+        errs = []
+        with self.lock:
+            for name in [k for k, p in self.positions.items() if p["real"]]:
+                try:
+                    self.close(name, "noodstop")
+                except Exception as e:
+                    errs.append(f"{base_of(name)}: {e}")
+        if errs:
+            raise RuntimeError("; ".join(errs))
+
+    # ---------- lus ----------
+    def tick(self, now=None):
+        now = now or time.time()
+        try:
+            if self.positions or self.settings["mode"] == "handelen":
+                self.monitor()
+            b = int(now // 300)
+            if self.running() and b != self.last_boundary and 4 <= now % 300 <= 60:
+                self.last_boundary = b                      # ook bij een fout niet eindeloos herhalen
+                self.scan()
+            elif self.settings["mode"] != "uit" and not self.radar and now - self.st.get("warm", 0) > 120:
+                self.st["warm"] = now
+                self._warm()
+            self.st["error"] = None
+        except Exception as e:
+            self.st["error"] = str(e)
+            log.warning(f"scanner: {e}")
+
+    def _warm(self):
+        """Radar vullen zonder te handelen (bij opstarten of als de bot gepauzeerd is)."""
+        keep, self.try_enter = self.try_enter, lambda *a: None
+        try:
+            h, e = list(self.hist), list(self.events)
+            self.scan()
+            self.hist, self.events = deque(h, maxlen=288), deque(e, maxlen=200)
+        finally:
+            self.try_enter = keep
+
+    def loop(self):
+        while True:
+            self.tick()
+            time.sleep(5)
+
+    # ---------- weergave ----------
+    def view(self):
+        real = [t for t in self.trades if t["real"]]
+        virt = [t for t in self.trades if not t["real"]]
+
+        def agg(ts):
+            w = [t["pnl"] for t in ts if t["pnl"] > 0]
+            l = -sum(t["pnl"] for t in ts if t["pnl"] <= 0)
+            return {"n": len(ts), "pnl": round(sum(t["pnl"] for t in ts), 2),
+                    "winrate": round(len(w) / len(ts) * 100, 1) if ts else None,
+                    "pf": round(sum(w) / l, 2) if l else None}
+        return {"st": self.st, "settings": self.settings, "limits": LIMITS, "groups": GROUPS, "env": self.mode,
+                "running": self.running(), "real_mode": self.real_mode(), "radar": self.radar,
+                "positions": [{"id": k, "base": base_of(k), **p} for k, p in list(self.positions.items())],
+                "events": list(self.events)[-60:][::-1], "hist": list(self.hist),
+                "bank": self.bank, "bank_start": self.bank_start, "curve": self.curve[-400:],
+                "trades": self.trades[-100:][::-1], "real": agg(real), "virt": agg(virt),
+                "server_time": int(time.time() * 1000)}
+
+    def chart(self, name):
+        cs, n = self.candles.get(name, []), self.settings["lookback"]
+        if name in self.specs and cs:
+            end = int(time.time() * 1000)
+            cs = self._md().candles(name, "5", end - 150 * CANDLE, end)
+        win = cs[-n - 1:-1]
+        return {"id": name, "candles": cs, "hi": max((c["h"] for c in win), default=None),
+                "lo": min((c["l"] for c in win), default=None), "tick": (self.specs.get(name) or {}).get("tick_size")}
+
+
+# ---------------- backtest over meerdere markten ----------------
+def simulate(data, levs, s, fee=FEE, slip=0.0003, start=1000.0):
+    """data: {markt: candles}. Eén rekening over alle markten, zelfde regels als live."""
+    ev = []
+    for name, cs in data.items():
+        for i, g in enumerate(signals(cs, s)):
+            if g and g["ok"] and i + 1 < len(cs) and cs[i + 1]["t"] - cs[i]["t"] == CANDLE:
+                ev.append((cs[i + 1]["t"], -g["vol"], name, i + 1, g))
+    ev.sort(key=lambda e: e[:3])
+    eq, peak, dd, open_, trades, cool, days, costs = start, start, 0.0, [], [], {}, {}, 0.0
+
+    def settle(until):
+        nonlocal eq, peak, dd, costs
+        for t in sorted((t for t in open_ if t["exit_t"] < until), key=lambda t: t["exit_t"]):
+            open_.remove(t)
+            eq = max(0.0, eq + t["pnl"]); costs += t["cost"]
+            peak = max(peak, eq); dd = max(dd, (peak - eq) / peak * 100 if peak else 0)
+            d = days.setdefault(t["exit_t"] // 86_400_000, {"n": 0, "pnl": 0.0, "start": eq - t["pnl"]})
+            d["pnl"] += t["pnl"]
+            cool[t["id"]] = t["exit_t"] + CANDLE + s["cooldown_min"] * 60_000
+            trades.append(t)
+    for when, _, name, j, g in ev:
+        settle(when)
+        day = days.setdefault(when // 86_400_000, {"n": 0, "pnl": 0.0, "start": eq})
+        if (eq < 10 or len(open_) >= s["max_positions"] or cool.get(name, 0) > when or day["n"] >= s["max_trades_day"]
+                or day["pnl"] <= -day["start"] * s["daily_loss_pct"] / 100 or any(t["id"] == name for t in open_)):
+            continue
+        cs, long, d = data[name], g["side"] == "buy", 1 if g["side"] == "buy" else -1
+        entry = cs[j]["o"] * (1 + d * slip)
+        if (entry - g["sl"]) * d <= 0 or (g["tp"] - entry) * d <= (g["tp"] - g["sl"]) * d * 0.4:
+            continue
+        usd = notional(eq, abs(entry - g["sl"]) / entry, s, levs.get(name, 10), sum(t["usd"] for t in open_))
+        if usd < 10:
+            continue
+        price, why, k = cs[-1]["c"], "einde", len(cs) - 1
+        for k in range(j, len(cs)):                         # stop telt eerst als beide in één candle vallen
+            c = cs[k]
+            if (c["l"] <= g["sl"]) if long else (c["h"] >= g["sl"]):
+                worst = min(g["sl"], c["o"]) if long else max(g["sl"], c["o"])   # gat voorbij de stop
+                price, why = worst * (1 - d * slip), "stop"; break
+            if (c["h"] >= g["tp"]) if long else (c["l"] <= g["tp"]):
+                price, why = g["tp"], "target"; break
+        amt = usd / entry
+        cost = amt * (entry + price) * fee
+        pnl = amt * (price - entry) * d - cost
+        day["n"] += 1
+        open_.append({"id": name, "base": base_of(name), "side": g["side"], "t": when, "exit_t": cs[k]["t"],
+                      "entry": entry, "exit": price, "reason": why, "usd": round(usd, 2), "lev": round(usd / eq, 1),
+                      "vol": g["vol"], "pnl": pnl, "pct": round(pnl / eq * 100, 2), "cost": cost})
+    settle(float("inf"))
+    return {"trades": trades, "eq": eq, "dd": dd, "costs": costs, "start": start, "signals": len(ev)}
+
+
+def summary(r):
+    t = r["trades"]
+    w = [x["pnl"] for x in t if x["pnl"] > 0]
+    l = -sum(x["pnl"] for x in t if x["pnl"] <= 0)
+    return {"trades": len(t), "winrate": round(len(w) / len(t) * 100, 1) if t else None,
+            "pf": round(sum(w) / l, 2) if l else None, "netto": round((r["eq"] / r["start"] - 1) * 100, 1),
+            "maxdd": round(r["dd"], 1), "lev": round(sum(x["lev"] for x in t) / len(t), 1) if t else None,
+            "kosten": round(r["costs"] / r["start"] * 100, 1), "signalen": r["signals"]}
+
+
+def run_backtest(sc, days=30, top=30, progress=lambda m: None, cache_dir=None):
+    api = sc._md()
+    sc.refresh_specs()
+    sc.summ = api.summaries()
+    names, s = sc.eligible()[:top], dict(sc.settings)
+    data, levs = {}, {}
+    for i, n in enumerate(names, 1):
+        progress(f"{base_of(n)} ophalen ({i}/{len(names)})")
+        cs = backtest.fetch(days, "5", instrument=n, cache_dir=cache_dir, api=api)
+        if len(cs) > s["lookback"] + 50:
+            data[n], levs[n] = cs, sc.specs[n].get("max_leverage") or 10
+    if not data:
+        raise RuntimeError("geen markten die aan je filters voldoen")
+    progress("rekenen…")
+    lo = min(c[0]["t"] for c in data.values()); hi = max(c[-1]["t"] for c in data.values()); mid = (lo + hi) / 2
+    full = simulate(data, levs, s)
+    rows = [("Volledig", full),
+            ("1e helft", simulate({k: [c for c in v if c["t"] < mid] for k, v in data.items()}, levs, s)),
+            ("2e helft", simulate({k: [c for c in v if c["t"] >= mid] for k, v in data.items()}, levs, s)),
+            ("Zonder kosten", simulate(data, levs, s, fee=0, slip=0))]
+    per = {}
+    for t in full["trades"]:
+        p = per.setdefault(t["base"], {"n": 0, "w": 0, "pnl": 0.0})
+        p["n"] += 1; p["w"] += t["pnl"] > 0; p["pnl"] += t["pnl"]
+    return {"dagen": days, "markten": len(data), "van": lo, "tot": hi, "settings": s,
+            "rijen": [{"label": a, **summary(r)} for a, r in rows],
+            "per_markt": sorted(({"base": k, "n": v["n"], "winrate": round(v["w"] / v["n"] * 100),
+                                  "pct": round(v["pnl"] / full["start"] * 100, 1)} for k, v in per.items()),
+                                key=lambda x: -x["pct"]),
+            "trades": [{**t, "pnl": round(t["pnl"], 2)} for t in full["trades"]][-300:][::-1]}

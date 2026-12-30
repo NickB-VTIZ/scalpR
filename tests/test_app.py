@@ -9,7 +9,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 os.environ.update(DATA_DIR=tempfile.mkdtemp(), UI_PASSWORD="testwachtwoord123",
-                  MODE="dry")
+                  MODE="dry", SCANNER_LOOP="false")
 
 import deribit  # noqa: E402
 
@@ -557,7 +557,7 @@ def test_frontend_js_parses():
     node = shutil.which("node")
     if not node:
         return
-    html = open(os.path.join(os.path.dirname(__file__), "..", "app", "static", "index.html")).read()
+    html = open(os.path.join(os.path.dirname(__file__), "..", "app", "static", "index.html")).read() + open(os.path.join(os.path.dirname(__file__), "..", "app", "static", "scanner.html")).read()
     for js in re.findall(r"<script>([\s\S]*?)</script>", html):
         r = subprocess.run([node, "-e", "new Function(require('fs').readFileSync(0,'utf8'))"], input=js,
                            capture_output=True, text=True)

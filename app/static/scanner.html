@@ -1,0 +1,272 @@
+<!doctype html>
+<html lang="nl">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<link rel="icon" href="/static/icon.svg" type="image/svg+xml">
+<link rel="apple-touch-icon" href="/static/apple-touch-icon.png">
+<link rel="manifest" href="/static/manifest.webmanifest">
+<meta name="theme-color" content="#0e1116">
+<title>Markt-scanner | scalpR</title>
+<style>
+:root{--bg:#0e1116;--card:#161b22;--line:#262c36;--txt:#e6e8eb;--mut:#97a1ad;--up:#3fb950;--dn:#f85149;--acc:#f7931a;--crypto:#39c5cf;--meme:#bc8cff;--overig:#79a8ff}
+*{box-sizing:border-box}
+body{margin:0;background:var(--bg);color:var(--txt);font:14px system-ui,sans-serif}
+header{display:flex;align-items:center;gap:10px;padding:12px 16px;border-bottom:1px solid var(--line);flex-wrap:wrap}
+h1{font-size:17px;margin:0;display:flex;align-items:center;gap:8px}
+h2{font-size:14px;margin:0 0 10px;font-weight:600}
+.sp{flex:1}
+a.btn,button{font:inherit;padding:8px 14px;border-radius:8px;border:1px solid var(--line);background:#21262d;color:var(--txt);cursor:pointer;text-decoration:none}
+button:hover,a.btn:hover{border-color:var(--mut)}button:disabled{opacity:.45;cursor:not-allowed}
+button:focus-visible,a:focus-visible,input:focus-visible,select:focus-visible,canvas:focus-visible{outline:2px solid var(--acc);outline-offset:2px}
+.go{background:#238636;border-color:#238636}.panic{background:#c93c37;border-color:#c93c37;font-weight:700}
+.badge{padding:3px 9px;border-radius:99px;font-size:12px;font-weight:600;background:#30363d}
+.badge.on{background:#238636}.badge.testnet{background:#1f6feb}.badge.live{background:#c93c37}
+main{padding:14px;display:grid;gap:12px;grid-template-columns:repeat(12,minmax(0,1fr));max-width:1400px;margin:auto}
+.card{background:var(--card);border:1px solid var(--line);border-radius:12px;padding:14px;min-width:0}
+.c12{grid-column:span 12}.c8{grid-column:span 8}.c7{grid-column:span 7}.c6{grid-column:span 6}.c5{grid-column:span 5}.c4{grid-column:span 4}
+@media(max-width:900px){.c8,.c7,.c6,.c5,.c4{grid-column:span 12}}
+.top{display:flex;gap:28px;flex-wrap:wrap;align-items:flex-end}
+.big{font-size:32px;font-weight:650;line-height:1.1;font-variant-numeric:tabular-nums}
+.mid{font-size:18px;font-weight:600;font-variant-numeric:tabular-nums}
+.sub{color:var(--mut);font-size:12px;line-height:1.5}
+.up{color:var(--up)}.dn{color:var(--dn)}
+.err{display:none;grid-column:1/-1;background:#3d1d20;border:1px solid var(--dn);color:#ffb4ae;padding:10px 14px;border-radius:8px}
+.radar{display:grid;grid-template-columns:minmax(0,1fr) 150px;gap:12px;align-items:center}
+@media(max-width:480px){.radar{grid-template-columns:1fr}}
+#radar{width:100%;aspect-ratio:1;max-width:380px;margin:auto;display:block;cursor:pointer}
+.leg{display:flex;align-items:center;gap:7px;margin:6px 0;font-size:13px}.leg i{width:10px;height:10px;border-radius:50%}
+#chart{height:300px}
+.mv{display:grid;grid-template-columns:78px 1fr 58px;gap:8px;align-items:center;padding:5px 0;font-size:13px;cursor:pointer;background:none;border:0;width:100%;text-align:left;color:inherit;border-radius:4px}
+.mv .bar{height:6px;background:#21262d;border-radius:3px;position:relative}.mv .bar i{position:absolute;top:0;height:6px;border-radius:3px}
+.num{text-align:right;font-variant-numeric:tabular-nums}
+.tw{overflow:auto;max-height:340px}
+table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:tabular-nums}
+th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left}th{color:var(--mut);font-weight:500}
+.log{max-height:340px;overflow:auto}
+.lg{display:grid;grid-template-columns:46px 84px 1fr auto;gap:8px;padding:5px 0;border-bottom:1px solid var(--line);font-size:13px}
+.lg b{font-size:12px}
+.form{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px 18px}
+.f label{display:block;font-size:13px;margin-bottom:4px}
+.f input,.f select,.row select,.row input[type=number]{width:100%;background:var(--bg);border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:8px;font:inherit}
+.row{display:flex;gap:10px;flex-wrap:wrap;align-items:center}.row input[type=number]{width:84px}
+.seg{display:inline-flex;border:1px solid var(--line);border-radius:8px;overflow:hidden}.seg button{border:0;border-radius:0;background:none}
+.seg button[aria-pressed=true]{background:#1f6feb}.seg button[data-m=handelen][aria-pressed=true]{background:#238636}.seg button[data-m=uit][aria-pressed=true]{background:#6e7681}
+.toast{position:fixed;bottom:20px;left:50%;transform:translateX(-50%);background:#238636;color:#fff;padding:10px 18px;border-radius:8px;font-weight:600;opacity:0;transition:opacity .3s;pointer-events:none;z-index:9;max-width:90vw}
+.toast.show{opacity:1}
+.spark{width:100%;height:110px;display:block}
+</style>
+</head>
+<body>
+<header>
+  <h1><img src="/static/icon.svg" width="26" height="26" alt="">Markt-scanner</h1>
+  <span class="badge" id="env">–</span><span class="badge" id="run">–</span>
+  <span class="sp"></span>
+  <a class="btn" href="/">BTC-strategieën</a>
+  <button class="go" id="bStart">▶ Start</button>
+  <button id="bStop">⏸ Pauze</button>
+  <button class="panic" id="bPanic">■ NOODSTOP</button>
+</header>
+<div class="toast" id="toast" role="status"></div>
+<main>
+  <div class="err" id="err"></div>
+
+  <section class="card c12">
+    <div class="top">
+      <div><div class="sub" id="bankL">Virtuele rekening</div><div class="big" id="bank">–</div><div class="sub" id="bankS"></div></div>
+      <div><div class="sub">Trades vandaag en totaal</div><div class="mid" id="agg">–</div><div class="sub" id="aggS"></div></div>
+      <div><div class="sub">Laatste scan</div><div class="mid" id="scan">–</div><div class="sub" id="scanS"></div></div>
+      <div class="sp"></div>
+      <div><div class="sub" style="margin-bottom:4px">Modus van de scanner</div>
+        <div class="seg" id="mode"><button data-m="uit">Uit</button><button data-m="signaal">Virtueel</button><button data-m="handelen">Handelen</button></div></div>
+    </div>
+  </section>
+
+  <section class="card c12" id="posCard" style="display:none"><h2>Open posities</h2><div class="tw"><table id="pos"></table></div></section>
+
+  <section class="card c5">
+    <h2 id="radarT">Radar</h2>
+    <div class="radar"><canvas id="radar" tabindex="0" aria-label="Radar van markten; dichter bij het midden is dichter bij een uitbraak"></canvas>
+      <div><div id="legend"></div><div class="sub">Midden = tegen de rand van het 2-uursbereik. Tik op een punt voor de grafiek.</div><div id="hover" class="sub" style="margin-top:8px;color:var(--txt)"></div></div></div>
+  </section>
+
+  <section class="card c7">
+    <div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0" id="chT">Grafiek</h2><div class="sub" id="chS"></div></div>
+    <div id="chart"></div>
+  </section>
+
+  <section class="card c4"><h2>Grootste bewegingen, laatste uur</h2><div id="movers"><div class="sub">Nog geen scan.</div></div></section>
+  <section class="card c8">
+    <h2>Logboek</h2><div class="log" id="log"><div class="sub">Nog geen gebeurtenissen. De scanner kijkt bij het sluiten van elke 5m-candle.</div></div>
+  </section>
+
+  <section class="card c6"><h2>Signalen per 5 minuten</h2><canvas class="spark" id="hist"></canvas><div class="sub" id="histS"></div></section>
+  <section class="card c6"><div class="row" style="justify-content:space-between"><h2 style="margin:0">Verloop virtuele rekening</h2><button id="bReset" style="padding:4px 10px;font-size:12px">↺ Opnieuw beginnen</button></div><canvas class="spark" id="curve" style="margin-top:8px"></canvas><div class="sub" id="curveS"></div></section>
+
+  <section class="card c12">
+    <h2>Backtest op echte Deribit-data</h2>
+    <div class="row">Dagen <input type="number" id="btD" value="30" min="3" max="180"> Aantal markten <input type="number" id="btN" value="30" min="1" max="60">
+      <button class="go" id="bBt">Start backtest</button><span class="sub" id="btS"></span></div>
+    <div id="btOut"></div>
+    <div class="sub" style="margin-top:8px">Gebruikt je opgeslagen instellingen hieronder. De markten met het hoogste volume van vandaag worden getest; munten die intussen verdwenen of ingestort zijn, zitten er dus niet in. Dat maakt het resultaat eerder te mooi dan te slecht.</div>
+  </section>
+
+  <section class="card c12">
+    <h2>Instellingen</h2>
+    <div class="form" id="form"></div>
+    <div class="row" style="margin-top:12px" id="grp"></div>
+    <div class="sub" id="riskS" style="margin-top:12px"></div>
+    <div class="row" style="margin-top:12px"><button class="go" id="bSave">Opslaan</button><button id="bDef">↺ Standaard</button></div>
+  </section>
+
+  <section class="card c12"><h2>Gesloten trades</h2><div class="tw"><table id="trades"></table></div></section>
+</main>
+<script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
+<script>
+const $ = id => document.getElementById(id), COL = {crypto: '#39c5cf', meme: '#bc8cff', overig: '#79a8ff'};
+const nf = (v, d = 2) => Number(v).toLocaleString('nl-BE', {minimumFractionDigits: d, maximumFractionDigits: d});
+const usd = (v, d = 2) => v == null ? '–' : (v < 0 ? '−$' : '$') + nf(Math.abs(v), d);
+const sg = (v, d = 2) => v == null ? '–' : `<span class="${v >= 0 ? 'up' : 'dn'}">${v > 0 ? '+' : ''}${usd(v, d)}</span>`;
+const pc = (v, d = 1) => v == null ? '–' : `<span class="${v >= 0 ? 'up' : 'dn'}">${v > 0 ? '+' : v < 0 ? '−' : ''}${nf(Math.abs(v), d)}%</span>`;
+const price = v => v == null ? '–' : Number(v).toLocaleString('nl-BE', {maximumSignificantDigits: 6});
+const esc = t => String(t).replace(/[&<>"]/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;'}[c]));
+const hm = t => new Date(t).toLocaleTimeString('nl-BE', {hour: '2-digit', minute: '2-digit'});
+const dt = t => new Date(t).toLocaleString('nl-BE', {day: '2-digit', month: '2-digit', hour: '2-digit', minute: '2-digit'});
+let D = null, CSRF = '', SEL = null, PICKED = false, DOTS = [], CH = null, CS = null, VS = null, LINES = [], DIRTY = false;
+function toast(t, bad) { const e = $('toast'); e.textContent = t; e.style.background = bad ? '#c93c37' : '#238636'; e.classList.add('show'); clearTimeout(e._t); e._t = setTimeout(() => e.classList.remove('show'), 4000); }
+async function api(p, body) {
+  const r = await fetch(p, body === undefined ? {} : {method: 'POST', headers: {'Content-Type': 'application/json', 'X-CSRF': CSRF}, body: JSON.stringify(body)});
+  if (r.status === 401) { location.reload(); throw new Error('uitgelogd'); }
+  const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j;
+}
+const F = [['risk_pct', 'Risico per trade (%)', 'Verlies van je rekening als de stop geraakt wordt'], ['max_leverage', 'Max. hefboom (x)', 'Totaal over alle posities'],
+  ['max_position_usd', 'Max. positie ($)', ''], ['max_positions', 'Max. posities tegelijk', ''], ['max_trades_day', 'Max. trades per dag', ''], ['daily_loss_pct', 'Dagelijkse verliesgrens (%)', 'Daarna geen nieuwe trades tot 00:00 UTC'],
+  ['lookback', 'Bereik (candles van 5m)', '24 = 2 uur'], ['vol_mult', 'Volume minstens (x gemiddelde)', ''], ['sl_atr', 'Stop (x ATR)', ''], ['min_stop_pct', 'Stop minstens (%)', 'Dichter bij is vooral betalen voor kosten'],
+  ['tp_r', 'Target (x stopafstand)', ''], ['min_volume_musd', 'Min. dagvolume (miljoen $)', ''], ['max_spread_pct', 'Max. spread (%)', ''], ['cooldown_min', 'Wachttijd per markt (min)', 'Na een gesloten trade']];
+function buildForm() {
+  $('form').innerHTML = F.map(([k, l, h]) => `<div class="f"><label for="f_${k}">${l}</label><input id="f_${k}" data-k="${k}" type="number" step="any" min="${D.limits[k][0]}" max="${D.limits[k][1]}" value="${D.settings[k]}"><div class="sub">${h}${h ? ' · ' : ''}max. ${nf(D.limits[k][1], 0)}</div></div>`).join('');
+  $('grp').innerHTML = '<span>Scannen:</span>' + Object.entries(D.groups).map(([g, l]) => `<label class="row" style="gap:6px"><input type="checkbox" data-g="${g}" ${D.settings.groups[g] ? 'checked' : ''}>${l}</label>`).join('');
+  riskText();
+}
+function riskText() {
+  const v = k => +$('f_' + k).value || 0, stop = v('min_stop_pct'), want = stop ? v('risk_pct') / stop : 0, lev = Math.min(want, v('max_leverage'));
+  $('riskS').innerHTML = `Bij de kleinste stop (${nf(stop, 2)}%) is de hefboom <b>${nf(lev, 1)}x</b>. Een stop kost dan ongeveer <b>${nf(lev * (stop + 0.1), 1)}%</b> van je rekening, waarvan ${nf(lev * 0.1, 1)}% kosten. Is de stop ruimer, dan wordt de positie kleiner.` +
+    (want < v('max_leverage') ? ` Voor ${nf(v('max_leverage'), 0)}x is ${nf(v('max_leverage') * stop, 1)}% risico per trade nodig.` : '');
+}
+document.addEventListener('input', e => { if (e.target.dataset.k || e.target.dataset.g) { DIRTY = true; riskText(); } });
+
+function render() {
+  const d = D, s = d.st, real = d.real_mode;
+  $('env').textContent = {dry: 'Papier', testnet: 'Testnet', live: 'ECHT GELD'}[d.env]; $('env').className = 'badge ' + d.env;
+  $('run').textContent = d.running ? 'Scant' : d.engine_running ? 'Scanner uit' : 'Gepauzeerd'; $('run').className = 'badge ' + (d.running ? 'on' : '');
+  $('bStart').disabled = d.engine_running; $('bStop').disabled = !d.engine_running;
+  $('err').style.display = s.error ? 'block' : 'none'; $('err').textContent = s.error || '';
+  document.querySelectorAll('#mode button').forEach(b => b.setAttribute('aria-pressed', b.dataset.m === d.settings.mode));
+  if (real) { $('bankL').textContent = 'USDC-rekening op Deribit'; $('bank').textContent = usd(s.equity); $('bankS').innerHTML = s.equity < 1 ? '<span class="dn">Geen USDC: de scanner kan niet handelen</span>' : 'vrije marge ' + usd(s.free); }
+  else { $('bankL').textContent = 'Virtuele rekening'; $('bank').textContent = d.bank == null ? '–' : usd(d.bank); $('bankS').innerHTML = d.bank == null ? 'start bij de eerste trade' : `gestart met ${usd(d.bank_start)} · ${pc((d.bank / d.bank_start - 1) * 100)}`; }
+  const a = real ? d.real : d.virt, today = new Date().toDateString(), td = d.trades.filter(t => t.real === real && new Date(t.exit_t).toDateString() === today);
+  $('agg').innerHTML = `${td.length} / ${a.n} · ${sg(a.pnl)}`; $('aggS').textContent = a.n ? `winrate ${nf(a.winrate, 0)}% · profit factor ${a.pf ?? '–'}` : 'nog geen gesloten trades';
+  $('scan').textContent = s.last_scan ? hm(s.last_scan) : 'nog niet'; $('scanS').textContent = s.last_scan ? `${s.eligible} van ${s.markets} markten voldoen · ${nf(s.scan_s, 1)} s` : 'eerste scan volgt vanzelf';
+  $('radarT').textContent = d.radar.length ? `Radar van ${d.radar.length} markten` : 'Radar';
+  $('legend').innerHTML = Object.entries(d.groups).map(([g, l]) => `<div class="leg"><i style="background:${COL[g]}"></i>${l} <span class="sub">${d.radar.filter(r => r.group === g).length}</span></div>`).join('');
+  // posities
+  $('posCard').style.display = d.positions.length ? 'block' : 'none';
+  $('pos').innerHTML = '<tr><th>Markt</th><th>Grootte</th><th>Hefboom</th><th>Instap</th><th>Nu</th><th>Stop</th><th>Target</th><th>PnL</th><th></th></tr>' + d.positions.map(p =>
+    `<tr><td><b class="${p.side === 'buy' ? 'up' : 'dn'}">${p.side === 'buy' ? 'LONG' : 'SHORT'}</b> ${esc(p.base)} <span class="sub">${p.real ? d.env : 'virtueel'}</span></td><td>${usd(p.usd, 0)}</td><td>${nf(p.lev, 1)}x</td><td>${price(p.entry)}</td><td>${price(p.mark)}</td><td>${price(p.sl)}</td><td>${price(p.tp)}</td><td>${sg(p.pnl)}</td><td><button data-close="${esc(p.id)}" style="padding:4px 10px">Sluiten</button></td></tr>`).join('');
+  // bewegingen
+  const mv = [...d.radar].sort((x, y) => y.hour - x.hour), pick = mv.length > 10 ? [...mv.slice(0, 5), ...mv.slice(-5)] : mv, mx = Math.max(0.5, ...pick.map(x => Math.abs(x.hour)));
+  if (pick.length) $('movers').innerHTML = pick.map(x => { const w = Math.abs(x.hour) / mx * 50; return `<button class="mv" data-id="${esc(x.id)}"><b>${esc(x.base)}</b><span class="bar"><i style="left:${x.hour >= 0 ? 50 : 50 - w}%;width:${w}%;background:${x.hour >= 0 ? 'var(--up)' : 'var(--dn)'}"></i></span><span class="num">${pc(x.hour)}</span></button>`; }).join('');
+  // log
+  const kc = {LONG: 'var(--up)', SHORT: 'var(--dn)', SLUIT: 'var(--txt)', UITBRAAK: 'var(--acc)', FOUT: 'var(--dn)', ALARM: 'var(--dn)'};
+  if (d.events.length) $('log').innerHTML = d.events.map(e => `<div class="lg"><span class="sub">${hm(e.t)}</span><b style="color:${kc[e.kind] || 'var(--mut)'}">${e.kind}</b><span>${esc(e.text)}</span><span class="num">${e.pnl == null ? '' : sg(e.pnl)}</span></div>`).join('');
+  // trades
+  $('trades').innerHTML = d.trades.length ? '<tr><th>Markt</th><th>In</th><th>Uit</th><th>Hefboom</th><th>Grootte</th><th>Instap</th><th>Uitstap</th><th>Reden</th><th>PnL</th><th>Rekening</th></tr>' + d.trades.map(t =>
+    `<tr><td><b class="${t.side === 'buy' ? 'up' : 'dn'}">${t.side === 'buy' ? 'LONG' : 'SHORT'}</b> ${esc(t.base)} <span class="sub">${t.real ? 'echt' : 'virtueel'}</span></td><td>${dt(t.t)}</td><td>${dt(t.exit_t)}</td><td>${nf(t.lev, 1)}x</td><td>${usd(t.usd, 0)}</td><td>${price(t.entry)}</td><td>${price(t.exit)}</td><td>${t.reason}</td><td>${sg(t.pnl)}</td><td>${pc(t.pct)}</td></tr>`).join('') : '<tr><td class="sub">Nog geen gesloten trades.</td></tr>';
+  drawRadar(); drawHist(); drawCurve();
+  if (!$('form').children.length) buildForm();
+  if (!PICKED) { const p = d.positions[0], r = [...d.radar].sort((x, y) => (y.ok - x.ok) || edge(y) - edge(x))[0]; const id = p ? p.id : r && r.id; if (id && id !== SEL) { SEL = id; } }
+}
+const edge = r => Math.min(1, Math.abs(r.pos - 50) / 50);         // 0 = midden van het bereik, 1 = op of voorbij de rand
+function ctx(c) { const w = c.clientWidth, h = c.clientHeight, q = devicePixelRatio || 1; c.width = w * q; c.height = h * q; const g = c.getContext('2d'); g.scale(q, q); return [g, w, h]; }
+function drawRadar() {
+  const [g, w, h] = ctx($('radar')), R = Math.min(w, h) / 2 - 6, cx = w / 2, cy = h / 2; DOTS = [];
+  g.strokeStyle = '#30363d'; [1, .66, .33].forEach(k => { g.beginPath(); g.arc(cx, cy, R * k, 0, 7); g.stroke(); });
+  const list = Object.keys(D.groups).flatMap(k => D.radar.filter(r => r.group === k)), lab = [];
+  list.forEach((r, i) => {
+    const a = i / list.length * Math.PI * 2 - Math.PI / 2, rad = R * (0.12 + 0.86 * (1 - edge(r))), x = cx + Math.cos(a) * rad, y = cy + Math.sin(a) * rad;
+    const hot = r.signal, z = Math.max(3, Math.min(7, 3 + Math.log10(1 + r.musd)));
+    g.globalAlpha = hot ? 1 : .75; g.fillStyle = hot ? (r.signal === 'buy' ? '#3fb950' : '#f85149') : COL[r.group]; g.beginPath(); g.arc(x, y, z, 0, 7); g.fill(); g.globalAlpha = 1;
+    if (r.ok) { g.strokeStyle = g.fillStyle; g.lineWidth = 2; g.beginPath(); g.arc(x, y, z + 5, 0, 7); g.stroke(); g.lineWidth = 1; }
+    if (r.id === SEL) { g.strokeStyle = '#e6e8eb'; g.lineWidth = 2; g.strokeRect(x - z - 4, y - z - 4, 2 * z + 8, 2 * z + 8); g.lineWidth = 1; }
+    DOTS.push({x, y, r}); if (r.ok || r.id === SEL) lab.push([r.base, x, y, z]);
+  });
+  g.font = '600 12px system-ui'; lab.slice(0, 6).forEach(([t, x, y, z]) => { const tw = g.measureText(t).width, lx = Math.min(w - tw - 4, x + z + 8); g.fillStyle = 'rgba(14,17,22,.85)'; g.fillRect(lx - 3, y - 9, tw + 6, 17); g.fillStyle = '#e6e8eb'; g.fillText(t, lx, y + 4); });
+}
+function nearest(ev) { const b = $('radar').getBoundingClientRect(), x = ev.clientX - b.left, y = ev.clientY - b.top; let m = null, q = 400; DOTS.forEach(o => { const k = (o.x - x) ** 2 + (o.y - y) ** 2; if (k < q) { q = k; m = o.r; } }); return m; }
+$('radar').onmousemove = e => { const r = nearest(e); $('hover').innerHTML = r ? `<b>${esc(r.base)}</b> ${price(r.price)}<br>laatste uur ${pc(r.hour)}<br>volume ${nf(r.vol, 1)}x · $${nf(r.musd, 1)} mln/dag<br>max. ${r.lev}x op Deribit` : ''; };
+$('radar').onclick = e => { const r = nearest(e); if (r) { $('radar').onmousemove(e); choose(r.id); } };
+function choose(id) { SEL = id; PICKED = true; drawRadar(); drawChart(); }
+function drawHist() {
+  const [g, w, h] = ctx($('hist')), a = D.hist.slice(-72), mx = Math.max(4, ...a.map(x => x.all)), bw = w / 72;
+  a.forEach((x, i) => { const X = w - (a.length - i) * bw; g.fillStyle = '#484f58'; g.fillRect(X, h - x.all / mx * (h - 4), bw - 1.5, x.all / mx * (h - 4)); g.fillStyle = '#f7931a'; g.fillRect(X, h - x.ok / mx * (h - 4), bw - 1.5, x.ok / mx * (h - 4)); });
+  const t = D.hist.reduce((s, x) => [s[0] + x.all, s[1] + x.ok], [0, 0]);
+  $('histS').innerHTML = D.hist.length ? `Laatste ${nf(D.hist.length / 12, 1)} uur scannen: <b>${t[0]}</b> uitbraken (grijs), <b style="color:var(--acc)">${t[1]}</b> met genoeg volume (oranje)` : 'Vult zich zodra de scanner draait.';
+}
+function drawCurve() {
+  const [g, w, h] = ctx($('curve')), c = D.curve;
+  if (c.length < 2) { $('curveS').textContent = 'Verschijnt na de eerste gesloten virtuele trade.'; return; }
+  const v = c.map(x => x[1]), lo = Math.min(...v), hi = Math.max(...v), y = q => h - 6 - (q - lo) / ((hi - lo) || 1) * (h - 12);
+  g.strokeStyle = '#484f58'; g.setLineDash([4, 4]); g.beginPath(); g.moveTo(0, y(v[0])); g.lineTo(w, y(v[0])); g.stroke(); g.setLineDash([]);
+  g.strokeStyle = v[v.length - 1] >= v[0] ? '#3fb950' : '#f85149'; g.lineWidth = 2; g.beginPath(); v.forEach((q, i) => { const X = i / (v.length - 1) * w; i ? g.lineTo(X, y(q)) : g.moveTo(X, y(q)); }); g.stroke();
+  $('curveS').textContent = `laagste ${usd(lo)} · hoogste ${usd(hi)} · stippellijn = start`;
+}
+async function drawChart() {
+  if (!SEL) return;
+  const d = await api('/api/scanner/chart?id=' + encodeURIComponent(SEL)); if (d.id !== SEL || !d.candles.length) return;
+  const L = LightweightCharts, tz = -new Date().getTimezoneOffset() * 60, last = d.candles[d.candles.length - 1];
+  if (!CH) {
+    CH = L.createChart($('chart'), {autoSize: true, layout: {background: {color: 'transparent'}, textColor: '#97a1ad'}, grid: {vertLines: {visible: false}, horzLines: {color: '#1c2129'}}, rightPriceScale: {borderColor: '#262c36'}, timeScale: {borderColor: '#262c36', timeVisible: true}});
+    CS = CH.addSeries(L.CandlestickSeries, {upColor: '#3fb950', downColor: '#f85149', borderVisible: false, wickUpColor: '#3fb950', wickDownColor: '#f85149'});
+    VS = CH.addSeries(L.HistogramSeries, {priceScaleId: 'v', priceFormat: {type: 'volume'}, lastValueVisible: false, priceLineVisible: false}); CH.priceScale('v').applyOptions({scaleMargins: {top: .85, bottom: 0}});
+  }
+  const tick = d.tick || 0.01, prec = Math.max(0, Math.min(8, Math.ceil(-Math.log10(tick) - 1e-9)));
+  CS.applyOptions({priceFormat: {type: 'price', precision: prec, minMove: tick}});
+  CS.setData(d.candles.map(c => ({time: c.t / 1000 + tz, open: c.o, high: c.h, low: c.l, close: c.c})));
+  VS.setData(d.candles.map(c => ({time: c.t / 1000 + tz, value: c.v, color: c.c >= c.o ? 'rgba(63,185,80,.35)' : 'rgba(248,81,73,.35)'})));
+  LINES.forEach(l => CS.removePriceLine(l)); const p = D.positions.find(x => x.id === SEL), add = (v, color, title, st = 2) => LINES.push(CS.createPriceLine({price: v, color, title, lineWidth: 1, lineStyle: st})); LINES = [];
+  if (p) { add(p.ref, '#e6e8eb', 'instap', 0); add(p.ref_sl, '#f85149', 'stop'); add(p.ref_tp, '#3fb950', 'target'); } else { if (d.hi) add(d.hi, '#f7931a', '2u hoog'); if (d.lo) add(d.lo, '#79a8ff', '2u laag'); }
+  if (drawChart.last !== SEL) { CH.timeScale().fitContent(); drawChart.last = SEL; }
+  $('chT').textContent = SEL.split('_')[0] + ' · 5m'; const r = D.radar.find(x => x.id === SEL);
+  $('chS').innerHTML = `${price(last.c)}${r ? ` · laatste uur ${pc(r.hour)} · volume ${nf(r.vol, 1)}x` : ''}`;
+}
+document.addEventListener('click', async e => {
+  const t = e.target.closest('[data-close],[data-id],#mode button'); if (!t) return;
+  try {
+    if (t.dataset.id) return choose(t.dataset.id);
+    if (t.dataset.close) { const p = D.positions.find(x => x.id === t.dataset.close); if (!p || !confirm(`${p.base} ${p.real ? '' : '(virtueel) '}nu sluiten tegen marktprijs?`)) return; await api('/api/scanner/close', {id: t.dataset.close}); toast('Positie gesloten'); return tick(); }
+    const m = t.dataset.m, s = D.settings;
+    if (m === 'handelen' && D.env !== 'dry' && !confirm(`${D.env === 'live' ? '⚠️ ECHT GELD\n\n' : 'Testnet (nepgeld)\n\n'}De scanner opent dan zelf orders op alle markten die voldoen:\n• tot ${s.max_leverage}x hefboom\n• ${s.risk_pct}% van je USDC-rekening op het spel per trade\n• max. ${s.max_positions} positie(s) en ${s.max_trades_day} trades per dag\n\nHandelen aanzetten?`)) return;
+    await api('/api/scanner/settings', {mode: m}); toast(m === 'uit' ? 'Scanner staat uit' : m === 'signaal' ? 'Scanner handelt virtueel' : 'Scanner mag handelen'); tick();
+  } catch (x) { toast(x.message, true); }
+});
+$('bSave').onclick = async () => { const b = {groups: {}}; document.querySelectorAll('[data-k]').forEach(i => b[i.dataset.k] = +i.value); document.querySelectorAll('[data-g]').forEach(i => b.groups[i.dataset.g] = i.checked);
+  try { D.settings = await api('/api/scanner/settings', b); DIRTY = false; buildForm(); toast('Opgeslagen'); } catch (e) { toast(e.message, true); } };
+$('bDef').onclick = async () => { if (!confirm('Alle scannerinstellingen terug naar standaard?')) return; try { D.settings = await api('/api/scanner/settings', {reset: true}); buildForm(); toast('Standaard hersteld'); } catch (e) { toast(e.message, true); } };
+$('bReset').onclick = async () => { if (!confirm('Virtuele rekening, virtuele posities en virtuele trades wissen?')) return; try { await api('/api/scanner/reset-bank', {}); tick(); } catch (e) { toast(e.message, true); } };
+$('bStart').onclick = async () => { if (D.env === 'live' && !confirm('Je staat op MAINNET met echt geld. Start geldt voor de scanner én de BTC-strategieën. Starten?')) return; try { await api('/api/start', {}); toast('Gestart (ook de BTC-strategieën)'); tick(); } catch (e) { toast(e.message, true); } };
+$('bStop').onclick = async () => { try { await api('/api/stop', {}); toast('Gepauzeerd. Open posities houden hun stop en target.'); tick(); } catch (e) { toast(e.message, true); } };
+$('bPanic').onclick = async () => { if (!confirm('ALLE echte posities sluiten (scanner en BTC) en de bot pauzeren?')) return; try { await api('/api/panic', {}); toast('Alles gesloten en gepauzeerd'); } catch (e) { alert('NOODSTOP DEELS MISLUKT: ' + e.message + '\nControleer je posities op Deribit!'); } tick(); };
+function renderBt(r) {
+  const c = v => v == null ? '–' : nf(v, 1) + '%';
+  $('btOut').innerHTML = `<div class="tw" style="margin-top:12px"><table><tr><th>${r.markten} markten, ${r.dagen} dagen</th><th>Trades</th><th>Winrate</th><th>Profit factor</th><th>Netto</th><th>Max. daling</th><th>Kosten</th><th>Gem. hefboom</th></tr>${r.rijen.map(x => `<tr><td>${x.label}</td><td>${x.trades}</td><td>${c(x.winrate)}</td><td>${x.pf ?? '–'}</td><td>${pc(x.netto)}</td><td>${c(x.maxdd)}</td><td>${c(x.kosten)}</td><td>${x.lev == null ? '–' : nf(x.lev, 1) + 'x'}</td></tr>`).join('')}</table></div>
+  <details style="margin-top:10px"><summary>Per markt en alle trades</summary><div class="tw" style="margin-top:8px"><table><tr><th>Markt</th><th>Trades</th><th>Winrate</th><th>Bijdrage</th></tr>${r.per_markt.map(x => `<tr><td>${esc(x.base)}</td><td>${x.n}</td><td>${x.winrate}%</td><td>${pc(x.pct)}</td></tr>`).join('')}</table></div>
+  <div class="tw" style="margin-top:12px"><table><tr><th>Trade</th><th>In</th><th>Uit</th><th>Hefboom</th><th>Volume</th><th>Instap</th><th>Uitstap</th><th>Reden</th><th>Rekening</th></tr>${r.trades.map(t => `<tr><td>${t.side === 'buy' ? 'LONG' : 'SHORT'} ${esc(t.base)}</td><td>${dt(t.t)}</td><td>${dt(t.exit_t)}</td><td>${nf(t.lev, 1)}x</td><td>${nf(t.vol, 1)}x</td><td>${price(t.entry)}</td><td>${price(t.exit)}</td><td>${t.reason}</td><td>${pc(t.pct)}</td></tr>`).join('')}</table></div></details>`;
+}
+async function pollBt() { try { const b = await api('/api/scanner/backtest'); $('bBt').disabled = b.running; $('btS').textContent = b.running ? 'Bezig: ' + (b.progress || '') : b.error ? 'Mislukt: ' + b.error : ''; if (b.result) renderBt(b.result); if (b.running) setTimeout(pollBt, 1500); } catch (e) { $('btS').textContent = e.message; } }
+$('bBt').onclick = async () => { if (DIRTY && !confirm('Je hebt niet-opgeslagen instellingen. De backtest gebruikt de opgeslagen instellingen. Toch starten?')) return; try { $('btOut').innerHTML = ''; await api('/api/scanner/backtest', {days: +$('btD').value, top: +$('btN').value}); pollBt(); } catch (e) { toast(e.message, true); } };
+async function tick() { try { D = await api('/api/scanner'); CSRF = D.csrf; render(); await drawChart(); } catch (e) { $('err').style.display = 'block'; $('err').textContent = 'Kan scalpR niet bereiken: ' + e.message; } }
+tick().then(pollBt); setInterval(tick, 8000); addEventListener('resize', () => D && (drawRadar(), drawHist(), drawCurve()));
+</script>
+</body>
+</html>
