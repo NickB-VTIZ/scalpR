@@ -161,6 +161,12 @@ class Deribit:
     def close_position(self, instrument):
         return self._call("private/close_position", {"instrument_name": instrument, "type": "market"}, private=True)
 
+    def order_book(self, instrument, depth=20):
+        return self._call("public/get_order_book", {"instrument_name": instrument, "depth": depth})
+
+    def order_state(self, order_id):
+        return self._call("private/get_order_state", {"order_id": order_id}, private=True)
+
     def user_trades(self, instrument, start_ms):
         r = self._call("private/get_user_trades_by_instrument_and_time", {
             "instrument_name": instrument, "start_timestamp": int(start_ms),

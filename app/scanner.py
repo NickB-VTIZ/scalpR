@@ -143,6 +143,10 @@ def notional(eq, stop_pct, s, market_lev, used=0.0):
     return max(0.0, min(caps))
 
 
+class Skip(Exception):
+    """Bewust geen trade (geen fout)."""
+
+
 class Scanner:
     def __init__(self, engine, data_dir, mode, api=None, market=None):
         self.engine, self.dir, self.mode = engine, data_dir, mode
@@ -364,6 +368,8 @@ class Scanner:
             try:
                 pos = self._open_real(name, sig, spec, usd, px, p_sl, p_tp) if real else \
                     {"amount": usd / px, "entry": px, "sl": px * (1 - d * p_sl), "tp": px * (1 + d * p_tp), "usd": usd}
+            except Skip as e:
+                return self.event("OVERSLAAN", f"{base_of(name)}: {e}")
             except Exception as e:
                 self.event("FOUT", f"{base_of(name)}: {e}")
                 notify.send(f"scalpR scanner: order {base_of(name)} mislukt – {e}")
@@ -383,22 +389,29 @@ class Scanner:
     def _open_real(self, name, sig, spec, usd, px, p_sl, p_tp):
         long, side = sig["side"] == "buy", sig["side"]
         exit_side, d = ("sell" if long else "buy"), (1 if long else -1)
-        ref = px
-        if self.mode == "testnet":                          # testnet-koers wijkt af van mainnet
-            t = self.api.ticker(name)
-            ref = t.get("best_ask_price" if long else "best_bid_price") or t.get("mark_price")
-            if not ref:
-                raise DeribitError("geen koers op testnet")
-        amount = quantize(usd / ref, spec["min_trade_amount"], ROUND_FLOOR)
-        if amount <= 0:
-            raise DeribitError("kleiner dan de minimumorder")
+        # Orderboek van het platform waar we echt handelen (testnet is vaak leeg en heeft andere koersen)
+        book = self.api.order_book(name)
+        asks, bids = book.get("asks") or [], book.get("bids") or []
+        if not asks or not bids:
+            raise Skip(f"leeg orderboek op {self.mode}")
+        if (asks[0][0] - bids[0][0]) / bids[0][0] > max(0.003, p_sl / 2):
+            raise Skip(f"spread te groot op {self.mode}")
+        ref = (asks if long else bids)[0][0]
+        room = p_sl / 4                                     # hooguit een kwart van de stopafstand aan slippage
+        depth = sum(a for p, a in (asks if long else bids) if (p - ref) * d <= ref * room)
+        amount = quantize(min(usd / ref, depth), spec["min_trade_amount"], ROUND_FLOOR)
+        if amount <= 0 or amount * ref < 10:
+            raise Skip(f"te weinig aanbod in het orderboek op {self.mode}")
         start = int(time.time() * 1000) - 2000
         try:
             r = self.api.market(side, name, amount, label="scanner")
             order = r.get("order", {})
+            if order.get("order_state") != "filled":        # rest mag niet blijven liggen: die zou zonder stop vullen
+                self.api.cancel_all(name)
+                order = self.api.order_state(order["order_id"])
             filled, avg = order.get("filled_amount") or 0, order.get("average_price") or 0
             if filled <= 0 or avg <= 0:
-                raise DeribitError("order niet uitgevoerd")
+                raise Skip(f"order niet gevuld op {self.mode} ({order.get('order_state', 'onbekend')})")
             tick = tick_for(spec, avg)
             sl, tp = quantize(avg * (1 - d * p_sl), tick), quantize(avg * (1 + d * p_tp), tick)
             self.api.stop_mark(exit_side, name, filled, sl)

@@ -34,6 +34,7 @@ class Api:
     def __init__(self, cs=None):
         self.cs, self.pos, self.fills, self.orders, self.calls = cs or breakout(), {}, [], [], []
         self.fail_stop = self.timeout = False
+        self.depth, self.fill_ratio = 1e6, 1.0
         self.eq, self.px = 1000.0, None
     def last(self): return self.px or self.cs[-1]["c"]
     def linear_perps(self): return {NAME: SPEC}
@@ -42,6 +43,10 @@ class Api:
         return {NAME: {"bid_price": p - .01, "ask_price": p + .01, "volume_usd": 5e8}}
     def candles(self, n, res, a=None, b=None): return [dict(c) for c in self.cs if a is None or c["t"] >= a]
     def ticker(self, n): return {"best_bid_price": self.last() - .01, "best_ask_price": self.last() + .01}
+    def order_book(self, n, depth=20):
+        p, a = self.last(), self.depth
+        return {"asks": [[p, a]] if a else [], "bids": [[p - .01, a]] if a else []}
+    def order_state(self, oid): return self.last_order
     def usdc_account(self): return self.eq, self.eq
     def usdc_positions(self): return {k: {"instrument_name": k, "size": v, "mark_price": self.last(), "floating_profit_loss": 1.0}
                                       for k, v in self.pos.items() if v}
@@ -49,9 +54,12 @@ class Api:
         self.pos[n] = round(self.pos.get(n, 0) + (amt if side == "buy" else -amt), 8)
         self.fills.append({"direction": side, "amount": amt, "price": px, "fee": amt * px * .00035})
     def market(self, side, n, amt, **k):
-        self.calls.append(("market", side, amt)); self.fill(side, n, amt, self.last())
+        self.calls.append(("market", side, amt)); want, amt = amt, S.quantize(amt * self.fill_ratio, .1, S.ROUND_FLOOR)
+        if amt: self.fill(side, n, amt, self.last())
         if self.timeout: raise deribit.DeribitError("netwerkfout")
-        return {"order": {"filled_amount": amt, "average_price": self.last()}}
+        self.last_order = {"order_id": "1", "filled_amount": amt, "average_price": self.last() if amt else 0,
+                           "order_state": "filled" if amt == want else "cancelled"}
+        return {"order": {**self.last_order, "order_state": "filled" if amt == want else "open"}}
     def stop_mark(self, side, n, amt, trig, **k):
         if self.fail_stop: raise deribit.DeribitError("stop geweigerd")
         self.orders.append(("sl", side, amt, trig))
@@ -177,6 +185,26 @@ def test_virtual_mode_never_sends_orders_and_survives_restart():
     a.cs = a.cs + [{"t": nxt, "o": 100, "h": 100.1, "l": p["sl"] - 1, "c": 99, "v": 5}]
     again.monitor()
     assert again.trades[-1]["reason"] == "stop" and again.bank < again.bank_start and not a.calls
+
+
+def test_empty_book_is_skipped_without_order():
+    sc, a = make(); a.depth = 0; sc.scan()
+    assert not a.calls and not sc.positions and sc.events[-1]["kind"] == "OVERSLAAN" and "leeg" in sc.events[-1]["text"]
+
+
+def test_thin_book_shrinks_position():
+    sc, a = make(); a.depth = 3.0; sc.scan()
+    assert sc.positions[NAME]["amount"] == 3.0
+
+
+@pytest.mark.parametrize("ratio", [0, .5])
+def test_unfilled_and_partial_orders(ratio):
+    sc, a = make(); a.fill_ratio = ratio; sc.scan()
+    if ratio:
+        amt = sc.positions[NAME]["amount"]
+        assert amt < a.calls[0][2] and len(a.orders) == 2 and all(o[2] == amt == a.pos[NAME] for o in a.orders)
+    else:
+        assert not sc.positions and not a.orders and not a.usdc_positions() and sc.events[-1]["kind"] == "OVERSLAAN"
 
 
 def test_does_not_touch_manually_opened_position():

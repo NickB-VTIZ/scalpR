@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.0.1
+
+- Scanner controleert vóór elke order het orderboek van het platform waarop je handelt. Leeg, te dun of een te grote spread: de markt wordt overgeslagen (of de positie verkleind) in plaats van "order niet uitgevoerd".
+- Fix: bij een gedeeltelijk gevulde order wordt de rest geannuleerd, zodat die later niet zonder stop kan vullen.
+
 ## 3.0.0
 
 - Nieuw: **Markt-scanner** (`/scanner`). Scant bij elke gesloten 5m-candle alle USDC-perpetuals op Deribit (crypto, memecoins, aandelen, goud, olie) op een uitbraak uit het 2-uursbereik met minstens 2x het gemiddelde volume.
