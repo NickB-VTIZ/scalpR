@@ -76,6 +76,7 @@ th:first-child,td:first-child{text-align:left}th{color:var(--mut);font-weight:50
     <div class="top">
       <div><div class="sub" id="bankL">Virtuele rekening</div><div class="big" id="bank">–</div><div class="sub" id="bankS"></div></div>
       <div><div class="sub">Trades vandaag en totaal</div><div class="mid" id="agg">–</div><div class="sub" id="aggS"></div></div>
+      <div id="vBox" style="display:none"><div class="sub">Virtueel, op echte koersen</div><div class="mid" id="vBank">–</div><div class="sub" id="vS"></div></div>
       <div><div class="sub">Laatste scan</div><div class="mid" id="scan">–</div><div class="sub" id="scanS"></div></div>
       <div class="sp"></div>
       <div><div class="sub" style="margin-bottom:4px">Modus van de scanner</div>
@@ -167,13 +168,15 @@ function render() {
   else { $('bankL').textContent = 'Virtuele rekening'; $('bank').textContent = d.bank == null ? '–' : usd(d.bank); $('bankS').innerHTML = d.bank == null ? 'start bij de eerste trade' : `gestart met ${usd(d.bank_start)} · ${pc((d.bank / d.bank_start - 1) * 100)}`; }
   const a = real ? d.real : d.virt, today = new Date().toDateString(), td = d.trades.filter(t => t.real === real && new Date(t.exit_t).toDateString() === today);
   $('agg').innerHTML = `${td.length} / ${a.n} · ${sg(a.pnl)}`; $('aggS').textContent = a.n ? `winrate ${nf(a.winrate, 0)}% · profit factor ${a.pf ?? '–'}` : 'nog geen gesloten trades';
+  $('vBox').style.display = real ? 'block' : 'none';
+  if (real) { const v = d.virt; $('vBank').innerHTML = d.bank == null ? '–' : `${usd(d.bank)} · ${pc((d.bank / d.bank_start - 1) * 100)}`; $('vS').textContent = v.n ? `${v.n} trades · winrate ${nf(v.winrate, 0)}% · profit factor ${v.pf ?? '–'}` : 'loopt automatisch mee'; }
   $('scan').textContent = s.last_scan ? hm(s.last_scan) : 'nog niet'; $('scanS').textContent = s.last_scan ? `${s.eligible} van ${s.markets} markten voldoen · ${nf(s.scan_s, 1)} s` : 'eerste scan volgt vanzelf';
   $('radarT').textContent = d.radar.length ? `Radar van ${d.radar.length} markten` : 'Radar';
   $('legend').innerHTML = Object.entries(d.groups).map(([g, l]) => `<div class="leg"><i style="background:${COL[g]}"></i>${l} <span class="sub">${d.radar.filter(r => r.group === g).length}</span></div>`).join('');
   // posities
   $('posCard').style.display = d.positions.length ? 'block' : 'none';
   $('pos').innerHTML = '<tr><th>Markt</th><th>Grootte</th><th>Hefboom</th><th>Instap</th><th>Nu</th><th>Stop</th><th>Target</th><th>PnL</th><th></th></tr>' + d.positions.map(p =>
-    `<tr><td><b class="${p.side === 'buy' ? 'up' : 'dn'}">${p.side === 'buy' ? 'LONG' : 'SHORT'}</b> ${esc(p.base)} <span class="sub">${p.real ? d.env : 'virtueel'}</span></td><td>${usd(p.usd, 0)}</td><td>${nf(p.lev, 1)}x</td><td>${price(p.entry)}</td><td>${price(p.mark)}</td><td>${price(p.sl)}</td><td>${price(p.tp)}</td><td>${sg(p.pnl)}</td><td><button data-close="${esc(p.id)}" style="padding:4px 10px">Sluiten</button></td></tr>`).join('');
+    `<tr><td><b class="${p.side === 'buy' ? 'up' : 'dn'}">${p.side === 'buy' ? 'LONG' : 'SHORT'}</b> ${esc(p.base)} <span class="sub">${p.real ? d.env : 'virtueel'}</span></td><td>${usd(p.usd, 0)}</td><td>${nf(p.lev, 1)}x</td><td>${price(p.entry)}</td><td>${price(p.mark)}</td><td>${price(p.sl)}</td><td>${price(p.tp)}</td><td>${sg(p.pnl)}</td><td><button data-close="${esc(p.key)}" style="padding:4px 10px">Sluiten</button></td></tr>`).join('');
   // bewegingen
   const mv = [...d.radar].sort((x, y) => y.hour - x.hour), pick = mv.length > 10 ? [...mv.slice(0, 5), ...mv.slice(-5)] : mv, mx = Math.max(0.5, ...pick.map(x => Math.abs(x.hour)));
   if (pick.length) $('movers').innerHTML = pick.map(x => { const w = Math.abs(x.hour) / mx * 50; return `<button class="mv" data-id="${esc(x.id)}"><b>${esc(x.base)}</b><span class="bar"><i style="left:${x.hour >= 0 ? 50 : 50 - w}%;width:${w}%;background:${x.hour >= 0 ? 'var(--up)' : 'var(--dn)'}"></i></span><span class="num">${pc(x.hour)}</span></button>`; }).join('');
@@ -234,7 +237,7 @@ async function drawChart() {
   CS.applyOptions({priceFormat: {type: 'price', precision: prec, minMove: tick}});
   CS.setData(d.candles.map(c => ({time: c.t / 1000 + tz, open: c.o, high: c.h, low: c.l, close: c.c})));
   VS.setData(d.candles.map(c => ({time: c.t / 1000 + tz, value: c.v, color: c.c >= c.o ? 'rgba(63,185,80,.35)' : 'rgba(248,81,73,.35)'})));
-  LINES.forEach(l => CS.removePriceLine(l)); const p = D.positions.find(x => x.id === SEL), add = (v, color, title, st = 2) => LINES.push(CS.createPriceLine({price: v, color, title, lineWidth: 1, lineStyle: st})); LINES = [];
+  LINES.forEach(l => CS.removePriceLine(l)); const p = D.positions.find(x => x.id === SEL && x.real) || D.positions.find(x => x.id === SEL), add = (v, color, title, st = 2) => LINES.push(CS.createPriceLine({price: v, color, title, lineWidth: 1, lineStyle: st})); LINES = [];
   if (p) { add(p.ref, '#e6e8eb', 'instap', 0); add(p.ref_sl, '#f85149', 'stop'); add(p.ref_tp, '#3fb950', 'target'); } else { if (d.hi) add(d.hi, '#f7931a', '2u hoog'); if (d.lo) add(d.lo, '#79a8ff', '2u laag'); }
   if (drawChart.last !== SEL) { CH.timeScale().fitContent(); drawChart.last = SEL; }
   $('chT').textContent = SEL.split('_')[0] + ' · 5m'; const r = D.radar.find(x => x.id === SEL);
@@ -244,7 +247,7 @@ document.addEventListener('click', async e => {
   const t = e.target.closest('[data-close],[data-id],#mode button'); if (!t) return;
   try {
     if (t.dataset.id) return choose(t.dataset.id);
-    if (t.dataset.close) { const p = D.positions.find(x => x.id === t.dataset.close); if (!p || !confirm(`${p.base} ${p.real ? '' : '(virtueel) '}nu sluiten tegen marktprijs?`)) return; await api('/api/scanner/close', {id: t.dataset.close}); toast('Positie gesloten'); return tick(); }
+    if (t.dataset.close) { const p = D.positions.find(x => x.key === t.dataset.close); if (!p || !confirm(`${p.base} ${p.real ? '' : '(virtueel) '}nu sluiten tegen marktprijs?`)) return; await api('/api/scanner/close', {id: t.dataset.close}); toast('Positie gesloten'); return tick(); }
     const m = t.dataset.m, s = D.settings;
     if (m === 'handelen' && D.env !== 'dry' && !confirm(`${D.env === 'live' ? '⚠️ ECHT GELD\n\n' : 'Testnet (nepgeld)\n\n'}De scanner opent dan zelf orders op alle markten die voldoen:\n• tot ${s.max_leverage}x hefboom\n• ${s.risk_pct}% van je USDC-rekening op het spel per trade\n• max. ${s.max_positions} positie(s) en ${s.max_trades_day} trades per dag\n\nHandelen aanzetten?`)) return;
     await api('/api/scanner/settings', {mode: m}); toast(m === 'uit' ? 'Scanner staat uit' : m === 'signaal' ? 'Scanner handelt virtueel' : 'Scanner mag handelen'); tick();

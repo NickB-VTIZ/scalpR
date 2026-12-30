@@ -1,5 +1,10 @@
 # Changelog
 
+## 3.1.0
+
+- Het virtuele portfolio van de scanner loopt nu altijd mee, ook in de modus Handelen. Het volgt dezelfde regels en limieten op echte mainnet-koersen, ook als de echte order op testnet niet lukt.
+- Echt en virtueel staan los van elkaar: eigen rekening, posities, trades en wachttijd per markt.
+
 ## 3.0.1
 
 - Scanner controleert vóór elke order het orderboek van het platform waarop je handelt. Leeg, te dun of een te grote spread: de markt wordt overgeslagen (of de positie verkleind) in plaats van "order niet uitgevoerd".

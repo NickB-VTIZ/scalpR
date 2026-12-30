@@ -74,6 +74,9 @@ class Eng:
     def __init__(self): self.st, self.state = {"running": True, "equity_usd": 1000.0}, {}
 
 
+def real(sc): return {k: p for k, p in sc.positions.items() if p["real"]}
+
+
 def make(mode="testnet", cs=None, **settings):
     a = Api(cs)
     sc = S.Scanner(Eng(), tempfile.mkdtemp(), mode, api=a, market=a)
@@ -144,7 +147,7 @@ def test_real_trade_places_stop_and_target_then_books_exact_pnl(up):
     t = sc.trades[-1]
     fees = sum(f["fee"] for f in a.fills)
     assert t["reason"] == "target" and t["pnl"] == pytest.approx(p["amount"] * abs(p["tp"] - p["entry"]) - fees, abs=.01)
-    assert not sc.positions and not a.orders
+    assert not real(sc) and not a.orders
 
 
 @pytest.mark.parametrize("flaw", ["fail_stop", "timeout"])
@@ -153,7 +156,7 @@ def test_never_leaves_position_without_stop(flaw, monkeypatch):
     sc, a = make()
     setattr(a, flaw, True)
     sc.scan()
-    assert not a.usdc_positions() and not sc.positions
+    assert not a.usdc_positions() and not real(sc)
     assert any(e["kind"] == "FOUT" for e in sc.events)
 
 
@@ -166,21 +169,21 @@ def test_api_error_does_not_book_phantom_exit():
 
 
 def test_filters_and_pause():
-    sc, a = make(cs=breakout(vol=15.0)); sc.scan(); assert not sc.positions           # te weinig volume
-    sc, a = make(min_volume_musd=900); sc.scan(); assert not sc.positions
-    sc, a = make(); sc.engine.st["running"] = False; sc.scan(); assert not sc.positions
-    sc, a = make(); a.eq = 0.0; sc.scan(); assert not sc.positions and not a.calls
-    sc, a = make(); a.cs = a.cs[:-1]; sc.scan(); assert not sc.positions              # geen verse candle
+    sc, a = make(cs=breakout(vol=15.0)); sc.scan(); assert not real(sc)           # te weinig volume
+    sc, a = make(min_volume_musd=900); sc.scan(); assert not real(sc)
+    sc, a = make(); sc.engine.st["running"] = False; sc.scan(); assert not real(sc)
+    sc, a = make(); a.eq = 0.0; sc.scan(); assert not real(sc) and not a.calls
+    sc, a = make(); a.cs = a.cs[:-1]; sc.scan(); assert not real(sc)              # geen verse candle
     sc, a = make(); sc.day["real"] = {"date": S.datetime.now(S.timezone.utc).date().isoformat(), "start": 1000, "trades": 1, "pnl": -150}
-    sc.scan(); assert not sc.positions and sc.st["halted"]
+    sc.scan(); assert not real(sc) and sc.st["halted"]
 
 
 def test_virtual_mode_never_sends_orders_and_survives_restart():
     sc, a = make(); sc.update_settings({"mode": "signaal"}); sc.scan()
-    p = sc.positions[NAME]
+    p = sc.positions[NAME + S.VIRT]
     assert not p["real"] and not a.calls
     again = S.Scanner(Eng(), sc.dir, "testnet", api=a, market=a)
-    assert again.positions[NAME]["entry"] == p["entry"] and again.settings["mode"] == "signaal"
+    assert again.positions[NAME + S.VIRT]["entry"] == p["entry"] and again.settings["mode"] == "signaal"
     nxt = p["t"] // 300_000 * 300_000 + 300_000
     a.cs = a.cs + [{"t": nxt, "o": 100, "h": 100.1, "l": p["sl"] - 1, "c": 99, "v": 5}]
     again.monitor()
@@ -189,7 +192,7 @@ def test_virtual_mode_never_sends_orders_and_survives_restart():
 
 def test_empty_book_is_skipped_without_order():
     sc, a = make(); a.depth = 0; sc.scan()
-    assert not a.calls and not sc.positions and sc.events[-1]["kind"] == "OVERSLAAN" and "leeg" in sc.events[-1]["text"]
+    assert not a.calls and not real(sc) and sc.events[-1]["kind"] == "OVERSLAAN" and "leeg" in sc.events[-1]["text"]
 
 
 def test_thin_book_shrinks_position():
@@ -204,18 +207,34 @@ def test_unfilled_and_partial_orders(ratio):
         amt = sc.positions[NAME]["amount"]
         assert amt < a.calls[0][2] and len(a.orders) == 2 and all(o[2] == amt == a.pos[NAME] for o in a.orders)
     else:
-        assert not sc.positions and not a.orders and not a.usdc_positions() and sc.events[-1]["kind"] == "OVERSLAAN"
+        assert not real(sc) and not a.orders and not a.usdc_positions() and sc.events[-1]["kind"] == "OVERSLAAN"
 
 
 def test_does_not_touch_manually_opened_position():
     sc, a = make(); a.pos[NAME] = 3.0
     sc.scan()
-    assert not sc.positions and not a.calls and a.pos[NAME] == 3.0
+    assert not real(sc) and not a.calls and a.pos[NAME] == 3.0
+
+
+def test_virtual_runs_alongside_when_testnet_book_is_empty():
+    sc, a = make(); a.depth = 0; sc.scan()
+    assert list(sc.positions) == [NAME + S.VIRT] and not a.calls            # echt overgeslagen, virtueel genomen
+    sc, a = make(); sc.scan()
+    assert set(sc.positions) == {NAME, NAME + S.VIRT} and len(a.calls) == 1  # beide naast elkaar
+    sc.close(NAME + S.VIRT)
+    assert list(sc.positions) == [NAME] and a.usdc_positions()               # virtueel sluiten raakt echt niet
+    sc.scan(); sc.panic()
+    assert not real(sc) and not a.usdc_positions()
+
+
+def test_old_state_is_migrated():
+    sc, a = make(); sc._write(sc.state_file, {"positions": {NAME: {"real": False}}})
+    assert list(S.Scanner(Eng(), sc.dir, "testnet", api=a, market=a).positions) == [NAME + S.VIRT]
 
 
 def test_panic_closes_and_manual_close():
     sc, a = make(); sc.scan(); sc.panic()
-    assert not a.usdc_positions() and not sc.positions and sc.trades[-1]["reason"] == "noodstop"
+    assert not a.usdc_positions() and not real(sc) and sc.trades[-1]["reason"] == "noodstop"
 
 
 def test_orders_are_not_retried_after_network_error(monkeypatch):

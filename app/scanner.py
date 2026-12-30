@@ -143,6 +143,13 @@ def notional(eq, stop_pct, s, market_lev, used=0.0):
     return max(0.0, min(caps))
 
 
+VIRT = "|v"      # virtuele posities krijgen een eigen sleutel, zodat ze naast een echte positie in dezelfde markt kunnen
+
+
+def key_of(name, real):
+    return name if real else name + VIRT
+
+
 class Skip(Exception):
     """Bewust geen trade (geen fout)."""
 
@@ -159,7 +166,7 @@ class Scanner:
         self.pool = ThreadPoolExecutor(4)
         self.settings = clamp(self._load(self.settings_file, {}))
         st = self._load(self.state_file, {})
-        self.positions = st.get("positions", {})   # instrument -> positie (real: bool)
+        self.positions = {key_of(k.removesuffix(VIRT), p["real"]): p for k, p in st.get("positions", {}).items()}
         self.bank = st.get("bank")                 # virtuele rekening
         self.bank_start = st.get("bank_start")
         self.curve = st.get("curve", [])
@@ -322,21 +329,23 @@ class Scanner:
             self.event("UITBRAAK", f"{base_of(name)} sloot {'boven 2u-hoog' if sig['side'] == 'buy' else 'onder 2u-laag'}"
                                    f", volume {sig['vol']:.1f}x")
         for name, sig in good:
-            self.try_enter(name, sig)
+            self.try_enter(name, sig, False)                # virtueel loopt altijd mee, op echte mainnet-koersen
+            if self.real_mode():
+                self.try_enter(name, sig, True)
         with self.lock:
             self.save()
         return good
 
-    def try_enter(self, name, sig):
+    def try_enter(self, name, sig, real):
         with self.lock:
-            real, s = self.real_mode(), self.settings
-            if not self.running() or name in self.positions:
+            s, key, main = self.settings, key_of(name, real), real == self.real_mode()
+            if not self.running() or key in self.positions:
                 return
             mine = [p for p in self.positions.values() if p["real"] == real]
             if len(mine) >= s["max_positions"]:
                 return
-            if self.cool.get(name, 0) > time.time():
-                return self.event("OVERSLAAN", f"{base_of(name)}: wachttijd na vorige trade")
+            if self.cool.get(key, 0) > time.time():
+                return self.event("OVERSLAAN", f"{base_of(name)}: wachttijd na vorige trade") if main else None
             if base_of(name) == "BTC" and real and self.engine.state.get("open_trade"):
                 return self.event("OVERSLAAN", "BTC: de BTC-strategieën hebben al een positie")
             spec = self.trade_specs.get(name)
@@ -346,25 +355,28 @@ class Scanner:
                 return self.event("OVERSLAAN", f"{base_of(name)}: er staat al een manuele positie open")
             eq = self.equity(real)
             day = self._roll_day(real, eq)
+            tag = "" if real else " (virtueel)"
             if day["trades"] >= s["max_trades_day"]:
-                return self.event("OVERSLAAN", f"{base_of(name)}: max. trades vandaag bereikt")
-            self.st["halted"] = day["pnl"] <= -day["start"] * s["daily_loss_pct"] / 100
-            if self.st["halted"]:
-                return self.event("OVERSLAAN", f"{base_of(name)}: dagelijkse verliesgrens bereikt")
+                return self.event("OVERSLAAN", f"{base_of(name)}: max. trades vandaag bereikt{tag}")
+            halted = day["pnl"] <= -day["start"] * s["daily_loss_pct"] / 100
+            if main:
+                self.st["halted"] = halted
+            if halted:
+                return self.event("OVERSLAAN", f"{base_of(name)}: dagelijkse verliesgrens bereikt{tag}")
             t = self._md().ticker(name)
             bid, ask = t.get("best_bid_price"), t.get("best_ask_price")
             if not bid or not ask or (ask - bid) / bid * 100 > s["max_spread_pct"] * 2:
-                return self.event("OVERSLAAN", f"{base_of(name)}: spread te groot")
+                return self.event("OVERSLAAN", f"{base_of(name)}: spread te groot{tag}")
             long = sig["side"] == "buy"
             px, d = (ask if long else bid), (1 if long else -1)
             if (px - sig["sl"]) * d <= 0 or (sig["tp"] - px) * d <= (sig["tp"] - sig["sl"]) * d * 0.4:
-                return self.event("OVERSLAAN", f"{base_of(name)}: koers al te ver doorgelopen")
+                return self.event("OVERSLAAN", f"{base_of(name)}: koers al te ver doorgelopen{tag}")
             p_sl, p_tp = abs(px - sig["sl"]) / px, abs(sig["tp"] - px) / px
             mlev = (spec or self.specs[name]).get("max_leverage") or 10
             usd = notional(eq, p_sl, s, mlev, sum(p["usd"] for p in mine))
             if usd < 10:
                 why = "geen USDC op je Deribit-rekening" if real and eq < 1 else "positie te klein"
-                return self.event("OVERSLAAN", f"{base_of(name)}: {why}")
+                return self.event("OVERSLAAN", f"{base_of(name)}: {why}{tag}")
             try:
                 pos = self._open_real(name, sig, spec, usd, px, p_sl, p_tp) if real else \
                     {"amount": usd / px, "entry": px, "sl": px * (1 - d * p_sl), "tp": px * (1 + d * p_tp), "usd": usd}
@@ -378,13 +390,14 @@ class Scanner:
             pos.update(real=real, side=sig["side"], t=pos.get("t", now), eq=eq, lev=round(pos["usd"] / eq, 1),
                        vol=sig["vol"], hi=sig["hi"], lo=sig["lo"], ref=px, mark=px, pnl=0.0,
                        ref_sl=px * (1 - d * p_sl), ref_tp=px * (1 + d * p_tp))
-            self.positions[name] = pos
+            self.positions[key] = pos
             day["trades"] += 1
             self.save()
             txt = f"{base_of(name)} {pos['lev']}x voor ${pos['usd']:,.0f}{'' if real else ' (virtueel)'}"
             self.event("LONG" if long else "SHORT", txt)
-            notify.send(f"scalpR scanner: {'LONG' if long else 'SHORT'} {txt} @ {pos['entry']:g} "
-                        f"(SL {pos['sl']:g}, TP {pos['tp']:g})")
+            if main:                                        # geen dubbele meldingen als echt en virtueel samenlopen
+                notify.send(f"scalpR scanner: {'LONG' if long else 'SHORT'} {txt} @ {pos['entry']:g} "
+                            f"(SL {pos['sl']:g}, TP {pos['tp']:g})")
 
     def _open_real(self, name, sig, spec, usd, px, p_sl, p_tp):
         long, side = sig["side"] == "buy", sig["side"]
@@ -440,18 +453,8 @@ class Scanner:
         with self.lock:
             real = {k: p for k, p in self.positions.items() if p["real"]}
             virt = {k: p for k, p in self.positions.items() if not p["real"]}
-            if self.mode in ("testnet", "live") and (real or self.settings["mode"] == "handelen"):
-                self.equity(True)
-            if real:
-                live = self.api.usdc_positions()            # bij een API-fout: exception, niets wijzigen
-                for name, p in real.items():
-                    x = live.get(name)
-                    if x:
-                        p.update(mark=x.get("mark_price") or p["mark"], pnl=round(x.get("floating_profit_loss") or 0, 2),
-                                 liq=x.get("estimated_liquidation_price"))
-                    else:
-                        self._book_real(name, p)
-            for name, p in virt.items():
+            for key, p in virt.items():
+                name = key.removesuffix(VIRT)
                 start = p["t"] // CANDLE * CANDLE
                 cs = self._md().candles(name, "5", max(start, p.get("seen", start)), int(time.time() * 1000))
                 long, d = p["side"] == "buy", 1 if p["side"] == "buy" else -1
@@ -468,12 +471,24 @@ class Scanner:
                     p["pnl"] = round(p["amount"] * (p["mark"] - p["entry"]) * d, 2)
                 if hit:
                     self._book_virtual(name, p, *hit)
+            if self.mode in ("testnet", "live") and (real or self.settings["mode"] == "handelen"):
+                self.equity(True)
+            if real:
+                live = self.api.usdc_positions()            # bij een API-fout: exception, niets wijzigen
+                for name, p in real.items():
+                    x = live.get(name)
+                    if x:
+                        p.update(mark=x.get("mark_price") or p["mark"], pnl=round(x.get("floating_profit_loss") or 0, 2),
+                                 liq=x.get("estimated_liquidation_price"))
+                    else:
+                        self._book_real(name, p)
             if self.positions or real or virt:
                 self.save()
 
     def _finish(self, name, p, price, reason, pnl):
-        self.positions.pop(name, None)
-        self.cool[name] = time.time() + self.settings["cooldown_min"] * 60
+        key = key_of(name, p["real"])
+        self.positions.pop(key, None)
+        self.cool[key] = time.time() + self.settings["cooldown_min"] * 60
         day = self._roll_day(p["real"], p["eq"])
         day["pnl"] += pnl
         self.trades.append({"id": name, "base": base_of(name), "side": p["side"], "t": p["t"],
@@ -482,8 +497,9 @@ class Scanner:
                             "pct": round(pnl / p["eq"] * 100, 2), "real": p["real"]})
         self.event("SLUIT", f"{base_of(name)} {'LONG' if p['side'] == 'buy' else 'SHORT'} {p['lev']}x · {reason}"
                             f"{'' if p['real'] else ' (virtueel)'}", round(pnl, 2))
-        notify.send(f"scalpR scanner: {base_of(name)} gesloten ({reason}) {'+' if pnl >= 0 else '-'}${abs(pnl):.2f}"
-                    f"{'' if p['real'] else ' (virtueel)'}")
+        if p["real"] or not self.real_mode():
+            notify.send(f"scalpR scanner: {base_of(name)} gesloten ({reason}) {'+' if pnl >= 0 else '-'}${abs(pnl):.2f}"
+                        f"{'' if p['real'] else ' (virtueel)'}")
         self.save()
 
     def _book_virtual(self, name, p, price, reason):
@@ -508,9 +524,10 @@ class Scanner:
         self.api.cancel_all(name)                           # resterende stop of target opruimen
         self._finish(name, p, price, reason, pnl)
 
-    def close(self, name, reason="handmatig"):
+    def close(self, key, reason="handmatig"):
+        name = key.removesuffix(VIRT)
         with self.lock:
-            p = self.positions.get(name)
+            p = self.positions.get(key)
             if not p:
                 raise RuntimeError("deze positie staat niet (meer) open")
             if not p["real"]:
@@ -584,7 +601,7 @@ class Scanner:
                     "pf": round(sum(w) / l, 2) if l else None}
         return {"st": self.st, "settings": self.settings, "limits": LIMITS, "groups": GROUPS, "env": self.mode,
                 "running": self.running(), "real_mode": self.real_mode(), "radar": self.radar,
-                "positions": [{"id": k, "base": base_of(k), **p} for k, p in list(self.positions.items())],
+                "positions": [{"key": k, "id": k.removesuffix(VIRT), "base": base_of(k.removesuffix(VIRT)), **p} for k, p in list(self.positions.items())],
                 "events": list(self.events)[-60:][::-1], "hist": list(self.hist),
                 "bank": self.bank, "bank_start": self.bank_start, "curve": self.curve[-400:],
                 "trades": self.trades[-100:][::-1], "real": agg(real), "virt": agg(virt),

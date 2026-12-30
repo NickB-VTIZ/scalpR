@@ -109,7 +109,7 @@ De grafiek gebruikt [TradingView Lightweight Charts™](https://github.com/tradi
 
 Open **📡 Markt-scanner** bovenaan. De scanner zoekt op alle liquide USDC-perpetuals van Deribit naar een 5m-slot buiten het bereik van de vorige 2 uur, met minstens 2x het gemiddelde volume.
 
-- **Virtueel** (standaard): zelfde regels, geen orders. **Handelen**: echte orders op testnet of mainnet, volgens `MODE`.
+- **Virtueel** (standaard): zelfde regels, geen orders. **Handelen**: orders op testnet of mainnet, volgens `MODE`; het virtuele portfolio loopt daarnaast mee op mainnet-koersen.
 - Handelen vraagt **USDC** op je Deribit-rekening (of cross collateral). BTC alleen volstaat niet bij gescheiden marge.
 - Positiegrootte = risico % / stopafstand, met als plafond 20x, 80 % van de hefboom die de markt toelaat en je maximale positie.
 - Pauze stopt nieuwe trades; open posities houden hun stop en target op Deribit. NOODSTOP sluit alles.
