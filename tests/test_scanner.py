@@ -125,6 +125,16 @@ def test_leverage_capped_at_20_and_market_limit():
         assert 1 / lev - .5 / 25 > stop
 
 
+def test_leverage_is_shared_over_slots():
+    s = S.clamp({"risk_pct": 4, "max_position_usd": 50000, "min_stop_pct": .4})
+    used = 0
+    for _ in range(3):                                   # 3 krappe stops passen allemaal binnen 20x totaal
+        usd = S.notional(200, .004, s, 50, used, 3)
+        assert usd == pytest.approx(200 * 20 / 3); used += usd
+    assert used <= 200 * 20 + 1e-6
+    assert S.notional(200, .004, s, 50, 0, 1) == pytest.approx(2000)    # één plek: ongewijzigd 10x
+
+
 def test_quantize():
     assert S.quantize(1.2349, .001, S.ROUND_FLOOR) == 1.234
     assert S.quantize(0.00000123456, 1e-8) == 0.00000123

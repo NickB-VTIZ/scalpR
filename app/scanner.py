@@ -135,11 +135,12 @@ def signals(candles, s):
     return out
 
 
-def notional(eq, stop_pct, s, market_lev, used=0.0):
+def notional(eq, stop_pct, s, market_lev, used=0.0, slots=1):
     """Positiegrootte in USD. Begrensd door risico, hefboom, marktlimiet, max. positie en liquidatie."""
     maint = 0.5 / market_lev                               # voorzichtige schatting onderhoudsmarge
     caps = [eq * s["risk_pct"] / 100 / stop_pct,           # verlies bij de stop = risico %
             eq * s["max_leverage"] - used,                 # totale hefboom over alle posities
+            eq * s["max_leverage"] / slots,                # eerlijk deel per plek, zodat de eerste niet alles opgebruikt
             eq * market_lev * 0.8,                         # limiet van deze markt, met marge over
             s["max_position_usd"],
             eq / (stop_pct * 1.25 + maint)]                # liquidatie moet voorbij de stop liggen
@@ -347,7 +348,8 @@ class Scanner:
             if (real and not main) or key in self.positions:
                 return
             mine = [p for p in self.positions.values() if p["real"] == real]
-            if len(mine) >= s["max_positions" if real else "virt_positions"]:
+            slots = s["max_positions" if real else "virt_positions"]
+            if len(mine) >= slots:
                 return
             if self.cool.get(key, 0) > time.time():
                 return self.event("OVERSLAAN", f"{base_of(name)}: wachttijd na vorige trade") if main else None
@@ -380,9 +382,12 @@ class Scanner:
                 return self.event("OVERSLAAN", f"{base_of(name)}: koers al te ver doorgelopen{tag}")
             p_sl, p_tp = abs(px - sig["sl"]) / px, abs(sig["tp"] - px) / px
             mlev = (spec or self.specs[name]).get("max_leverage") or 10
-            usd = notional(eq, p_sl, s, mlev, sum(p["usd"] for p in mine))
+            used = sum(p["usd"] for p in mine)
+            usd = notional(eq, p_sl, s, mlev, used, slots)
             if usd < 10:
-                why = "geen USDC op je Deribit-rekening" if real and eq < 1 else "positie te klein"
+                why = ("geen USDC op je Deribit-rekening" if real and eq < 1 else
+                       f"hefboom al in gebruik ({used / eq:.1f}x van max. {s['max_leverage']:g}x)"
+                       if eq * s["max_leverage"] - used < 10 and used else "saldo te klein voor een order van $10")
                 return self.event("OVERSLAAN", f"{base_of(name)}: {why}{tag}")
             try:
                 pos = self._open_real(name, sig, spec, usd, px, p_sl, p_tp) if real else \
@@ -682,7 +687,7 @@ def simulate(data, levs, s, fee=FEE, slip=0.0003, start=1000.0):
         entry = cs[j]["o"] * (1 + d * slip)
         if (entry - g["sl"]) * d <= 0 or (g["tp"] - entry) * d <= (g["tp"] - g["sl"]) * d * 0.4:
             continue
-        usd = notional(eq, abs(entry - g["sl"]) / entry, s, levs.get(name, 10), sum(t["usd"] for t in open_))
+        usd = notional(eq, abs(entry - g["sl"]) / entry, s, levs.get(name, 10), sum(t["usd"] for t in open_), s["max_positions"])
         if usd < 10:
             continue
         price, why, k = cs[-1]["c"], "einde", len(cs) - 1

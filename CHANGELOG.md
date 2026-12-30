@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.0.2
+
+- Fix: twee virtuele posities konden samen alle hefboom opgebruiken, waardoor de derde plek nooit gevuld werd ("positie te klein"). De max. hefboom wordt nu gelijk verdeeld over de plekken (20x bij 3 plekken = max. 6,7x per positie). Met één plek verandert er niets.
+- Duidelijkere melding als de hefboom of het saldo niet volstaat.
+
 ## 4.0.1
 
 - Na een update of herstart start het handelen altijd vanzelf (scanner en BTC-strategieën), ook als je gepauzeerd had. Uitzondering: na een NOODSTOP blijft alles uit tot je zelf op Start klikt.
