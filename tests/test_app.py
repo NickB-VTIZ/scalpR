@@ -9,7 +9,7 @@ import time
 
 sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", "app"))
 os.environ.update(DATA_DIR=tempfile.mkdtemp(), UI_PASSWORD="testwachtwoord123",
-                  MODE="dry", SCANNER_LOOP="false")
+                  MODE="dry", SCANNER_LOOP="false", AUTO_RESUME="false")
 
 import deribit  # noqa: E402
 

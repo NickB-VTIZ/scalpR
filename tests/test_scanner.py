@@ -236,8 +236,6 @@ def test_virtual_trades_while_bot_is_paused_and_after_restart():
     assert sc.radar[0]["price"] != old and sc.radar[0]["pos"] > 100            # radar leeft tussen de scans
     again = S.Scanner(Eng(), sc.dir, "testnet", api=a, market=a)
     assert again.positions and again.settings["mode"] == "signaal"
-    sc.update_settings({"mode": "handelen"})
-    assert S.Scanner(Eng(), sc.dir, "live", api=a, market=a).settings["mode"] == "signaal"   # echt geld: niet vanzelf
 
 
 def test_virtual_bank_waits_for_real_equity():
@@ -286,6 +284,22 @@ def test_portfolio_backtest_rules():
     assert r["eq"] == pytest.approx(r["start"] + sum(t["pnl"] for t in r["trades"]), rel=1e-6)
     free = S.simulate(data, levs, s, fee=0, slip=0)
     assert free["costs"] == 0 and r["costs"] > 0
+
+
+def test_autostart_after_restart_but_not_after_panic(monkeypatch):
+    srv, n = T.server, []
+    monkeypatch.setattr(srv.engine, "start", lambda: n.append("start"))
+    monkeypatch.setattr(srv.engine, "panic", lambda: None)
+    cl, csrf = T.login()
+    h = {"X-CSRF": csrf}; srv.set_halt(False)      # andere test gebruikt de noodstop
+    cl.post("/api/scanner/settings", json={"mode": "signaal"}, headers=h)          # pauze
+    assert srv.autostart() and n == ["start"] and srv.scanner.settings["mode"] == "handelen"
+    assert cl.post("/api/panic", json={}, headers=h).status_code == 200
+    assert not srv.autostart() and n == ["start"] and srv.scanner.settings["mode"] == "signaal"
+    assert cl.get("/api/scanner").get_json()["halted"]
+    cl.post("/api/scanner/settings", json={"mode": "handelen"}, headers=h)         # zelf opnieuw gestart
+    assert srv.autostart()
+    srv.scanner.update_settings({"mode": "signaal"})
 
 
 def test_scanner_page_and_api():

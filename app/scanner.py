@@ -168,8 +168,6 @@ class Scanner:
         self.lock = threading.RLock()                           # orders en posities
         self.pool = ThreadPoolExecutor(4)
         self.settings = clamp(self._load(self.settings_file, {}))
-        if mode == "live":                                  # met echt geld nooit vanzelf hervatten na een herstart
-            self.settings["mode"] = "signaal"
         st = self._load(self.state_file, {})
         self.positions = {key_of(k.removesuffix(VIRT), p["real"]): p for k, p in st.get("positions", {}).items()}
         self.bank = st.get("bank")                 # virtuele rekening

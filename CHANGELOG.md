@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.0.1
+
+- Na een update of herstart start het handelen altijd vanzelf (scanner en BTC-strategieën), ook als je gepauzeerd had. Uitzondering: na een NOODSTOP blijft alles uit tot je zelf op Start klikt.
+- `AUTO_RESUME` vervangt `AUTOSTART` (die laatste wordt genegeerd). Uitzetten kan met `AUTO_RESUME=false` in `.env`.
+
 ## 4.0.0
 
 - Nieuwe startpagina: **scalpR Terminal**. Interactief uitbraakveld met alle markten tussen hun 2-uursmuren, kluis, marktradar, grafiek met meebewegende muren en 2x-volumelijn, live koersen elke 5 s, en aftelling naar de volgende scan. De BTC-strategieën staan nu op `/btc`.

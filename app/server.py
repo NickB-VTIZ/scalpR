@@ -143,9 +143,36 @@ def logs():
     return jsonify(list(LOG_BUFFER)[-150:])
 
 
+HALT_FILE = os.path.join(os.getenv("DATA_DIR", "/data"), "noodstop")
+
+
+def halted():
+    return os.path.exists(HALT_FILE)
+
+
+def set_halt(on):
+    if on:
+        open(HALT_FILE, "w").close()
+    elif halted():
+        os.remove(HALT_FILE)
+
+
+def autostart():
+    """Na een update of herstart meteen verder handelen, behalve als de NOODSTOP als laatste gebruikt werd."""
+    if halted():
+        scanner.update_settings({"mode": "signaal"})
+        log.warning("Niet automatisch gestart: de NOODSTOP is gebruikt. Start zelf opnieuw.")
+        return False
+    engine.start()
+    scanner.update_settings({"mode": "handelen"})
+    log.info("Handelen automatisch gestart")
+    return True
+
+
 @app.post("/api/start")
 @auth
 def start():
+    set_halt(False)
     engine.start()
     return jsonify(ok=True)
 
@@ -170,6 +197,7 @@ def close_position():
 @app.post("/api/panic")
 @auth
 def panic():
+    set_halt(True)                  # blijft uit, ook na een herstart
     errs = []                       # BTC-positie én scanner-posities; de ene fout mag de andere niet blokkeren
     for fn in (engine.panic, scanner.panic):
         try:
@@ -433,7 +461,7 @@ def scanner_page():
 @app.get("/api/scanner")
 @auth
 def scanner_view():
-    return jsonify({**scanner.view(), "csrf": session["csrf"], "btc_running": engine.st["running"]})
+    return jsonify({**scanner.view(), "csrf": session["csrf"], "btc_running": engine.st["running"], "halted": halted()})
 
 
 @app.get("/api/scanner/chart")
@@ -449,6 +477,8 @@ def scanner_chart():
 @auth
 def scanner_settings():
     b = request.get_json(force=True)
+    if b.get("mode") == "handelen":
+        set_halt(False)
     return jsonify(scanner.reset_settings() if b.get("reset") else scanner.update_settings(b))
 
 
@@ -509,8 +539,8 @@ def market_refresher():
 
 
 threading.Thread(target=market_refresher, daemon=True).start()
+if os.getenv("AUTO_RESUME", "true") == "true":       # vervangt het oude AUTOSTART
+    autostart()
 if os.getenv("SCANNER_LOOP", "true") == "true":      # tests zetten dit uit
     threading.Thread(target=scanner.loop, daemon=True).start()
-if os.getenv("AUTOSTART", "false") == "true":
-    engine.start()
 log.info(f"Webinterface klaar (MODE={MODE})")

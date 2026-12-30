@@ -110,7 +110,8 @@ De grafiek gebruikt [TradingView Lightweight Charts™](https://github.com/tradi
 Scant bij elke gesloten 5m-candle alle liquide USDC-perpetuals van Deribit: een slot buiten het bereik van de vorige 2 uur, met minstens 2x het gemiddelde volume, geeft een signaal.
 
 - **Virtueel portfolio**: loopt altijd, op mainnet-koersen, zonder orders.
-- **Testnet/echt portfolio**: enkel na **Start handelen**, volgens `MODE`. Vraagt **USDC** op Deribit (of cross collateral).
+- **Testnet/echt portfolio**: orders volgens `MODE`. Vraagt **USDC** op Deribit (of cross collateral).
 - Positiegrootte = risico % / stopafstand, met als plafond 20x, 80 % van de hefboom die de markt toelaat en je maximale positie.
-- Pauze stopt nieuwe orders; open posities houden hun stop en target op Deribit. NOODSTOP sluit alle echte posities.
+- Na een update of herstart start het handelen vanzelf, behalve na een NOODSTOP (uitzetten: `AUTO_RESUME=false`).
+- Pauze stopt nieuwe orders tot je zelf start of tot de volgende herstart; open posities houden hun stop en target op Deribit. NOODSTOP sluit alle echte posities.
 - De BTC-strategieën staan op `/btc`, met eigen Start en Pauze.
