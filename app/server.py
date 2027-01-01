@@ -505,6 +505,9 @@ def scanner_markets():
 @app.post("/api/scanner/reset-bank")
 @auth
 def scanner_reset_bank():
+    b = request.get_json(silent=True) or {}
+    if b.get("amount") is not None:
+        scanner.update_settings({"virt_start": b["amount"]})
     scanner.reset_bank()
     return jsonify(ok=True)
 

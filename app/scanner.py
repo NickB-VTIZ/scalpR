@@ -46,12 +46,12 @@ POS_CAP = float(os.getenv("SCANNER_MAX_POSITION_USD", "50000"))
 RISK_CAP = max(float(os.getenv("HARD_MAX_RISK_PCT", "10")), 4.0)
 
 DEFAULTS = {"mode": "signaal", "risk_pct": 4.0, "max_leverage": 20.0, "max_position_usd": 5000.0,
-            "max_positions": 1, "virt_positions": 3, "max_trades_day": 20, "daily_loss_pct": 0.0,
+            "max_positions": 1, "virt_positions": 3, "virt_start": 300.0, "max_trades_day": 20, "daily_loss_pct": 0.0,
             "lookback": 24, "vol_mult": 2.0, "sl_atr": 1.5, "min_stop_pct": 0.4, "tp_r": 2.0,
             "min_volume_musd": 1.0, "max_spread_pct": 0.10, "cooldown_min": 30,
             "groups": {"crypto": True, "meme": True, "overig": True}}
 LIMITS = {"risk_pct": (0.1, RISK_CAP), "max_leverage": (1, LEV_CAP), "max_position_usd": (10, POS_CAP),
-          "max_positions": (1, 5), "virt_positions": (1, 10), "max_trades_day": (0, 200), "daily_loss_pct": (0, 50),
+          "max_positions": (1, 5), "virt_positions": (1, 10), "virt_start": (50, 1_000_000), "max_trades_day": (0, 200), "daily_loss_pct": (0, 50),
           "lookback": (6, 96), "vol_mult": (1, 10), "sl_atr": (0.5, 6), "min_stop_pct": (0.1, 5),
           "tp_r": (0.3, 10), "min_volume_musd": (0, 1000), "max_spread_pct": (0.01, 1), "cooldown_min": (0, 1440)}
 INTS = {"max_positions", "virt_positions", "max_trades_day", "lookback", "cooldown_min"}
@@ -192,6 +192,9 @@ class Scanner:
         self.cool = st.get("cool", {})
         self.ignored = set(st.get("ignored", []))               # door jou uitgesloten markten
         self.kept = st.get("kept", {})                          # markt -> tijdstip van "houden": oudere verliezen tellen niet meer
+        if st and st.get("virt_v", 1) < 2:                      # v4.2.0: virtueel opnieuw, vanaf nu samen met testnet
+            self._write(os.path.join(data_dir, "scanner_state_voor_4.2.json"), st)
+            self.reset_bank()
         self.specs, self.trade_specs, self.specs_t = {}, {}, 0
         self.candles, self.summ, self.radar = {}, {}, []
         self.st = {"last_scan": None, "scan_s": None, "error": None, "markets": 0, "eligible": 0,
@@ -216,7 +219,7 @@ class Scanner:
     def save(self):
         self._write(self.state_file, {
             "positions": self.positions, "bank": self.bank, "bank_start": self.bank_start,
-            "curve": self.curve[-1000:], "trades": self.trades[-500:], "events": list(self.events),
+            "curve": self.curve[-1000:], "virt_v": 2, "trades": self.trades[-500:], "events": list(self.events),
             "hist": list(self.hist), "day": self.day, "cool": self.cool,
             "ignored": sorted(self.ignored), "kept": self.kept})
 
@@ -240,6 +243,9 @@ class Scanner:
             self.trades = [t for t in self.trades if t["real"]]
             self.bank = self.bank_start = None
             self.curve = []
+            self.day.pop("virt", None)
+            self.cool = {k: v for k, v in self.cool.items() if not k.endswith(VIRT)}
+            self.equity(False)
             self.save()
 
     # ---------- hulp ----------
@@ -263,10 +269,7 @@ class Scanner:
             self.st.update(equity=eq, free=free)
             return eq
         if self.bank is None:
-            eq = self.engine.st.get("equity_usd")
-            if eq is None:                                  # rekening nog niet gelezen: niet op een verzonnen bedrag starten
-                return None
-            self.bank = self.bank_start = float(eq) if eq >= 50 else 1000.0
+            self.bank = self.bank_start = self.settings["virt_start"]
             self.curve = [[int(time.time() * 1000), round(self.bank, 2)]]
         return self.bank
 
@@ -348,24 +351,40 @@ class Scanner:
         for name, sig in good:
             self.event("UITBRAAK", f"{base_of(name)} sloot {'boven 2u-hoog' if sig['side'] == 'buy' else 'onder 2u-laag'}"
                                    f", volume {sig['vol']:.1f}x")
+        fail = None
         for name, sig in good:
-            self.try_enter(name, sig, False)                # virtueel loopt altijd mee, op echte mainnet-koersen
+            opened = False
             if self.real_mode():
-                self.try_enter(name, sig, True)
+                had = name in self.positions
+                try:
+                    self.try_enter(name, sig, True)
+                except Exception as e:                      # fout op de handelsrekening: virtueel gaat gewoon door
+                    fail = e
+                opened = not had and name in self.positions
+            self.try_enter(name, sig, False, mirror=opened) # virtueel op mainnet-koersen; elke echte trade loopt mee
         with self.lock:
             self.save()
+        if fail:
+            raise fail
         return good
 
-    def try_enter(self, name, sig, real):
+    def try_enter(self, name, sig, real, mirror=False):
+        """mirror=True: deze markt werd net echt geopend, dus virtueel ook, los van plekken, wachttijd en dagmaximum."""
         with self.lock:
             s, key, main = self.settings, key_of(name, real), real == self.real_mode()
-            if (real and not main) or key in self.positions or name in self.ignored:
+            if (real and not main) or name in self.ignored:
+                return
+            if key in self.positions:
+                if mirror and self.positions[key]["side"] == sig["side"]:
+                    self.positions[key]["mirror"] = True
+                elif mirror:
+                    self.event("OVERSLAAN", f"{base_of(name)}: virtueel staat nog in de andere richting open")
                 return
             mine = [p for p in self.positions.values() if p["real"] == real]
             slots = s["max_positions" if real else "virt_positions"]
-            if len(mine) >= slots:
+            if len(mine) >= slots and not mirror:
                 return
-            if self.cool.get(key, 0) > time.time():
+            if self.cool.get(key, 0) > time.time() and not mirror:
                 return self.event("OVERSLAAN", f"{base_of(name)}: wachttijd na vorige trade") if main else None
             if base_of(name) == "BTC" and real and self.engine.state.get("open_trade"):
                 return self.event("OVERSLAAN", "BTC: de BTC-strategieën hebben al een positie")
@@ -375,16 +394,14 @@ class Scanner:
             if real and name in self.api.usdc_positions():
                 return self.event("OVERSLAAN", f"{base_of(name)}: er staat al een manuele positie open")
             eq = self.equity(real)
-            if eq is None:
-                return self.event("OVERSLAAN", f"{base_of(name)}: wacht op je rekeningsaldo (virtueel)")
             day = self._roll_day(real, eq)
             tag = "" if real else " (virtueel)"
-            if day["trades"] >= s["max_trades_day"]:
+            if day["trades"] >= s["max_trades_day"] and not mirror:
                 return self.event("OVERSLAAN", f"{base_of(name)}: max. trades vandaag bereikt{tag}")
             halted = over_limit(day, s)
             if main:
                 self.st["halted"] = halted
-            if halted:
+            if halted and not mirror:
                 return self.event("OVERSLAAN", f"{base_of(name)}: dagelijkse verliesgrens bereikt{tag}")
             t = self._md().ticker(name)
             bid, ask = t.get("best_bid_price"), t.get("best_ask_price")
@@ -396,7 +413,7 @@ class Scanner:
                 return self.event("OVERSLAAN", f"{base_of(name)}: koers al te ver doorgelopen{tag}")
             p_sl, p_tp = abs(px - sig["sl"]) / px, abs(sig["tp"] - px) / px
             mlev = (spec or self.specs[name]).get("max_leverage") or 10
-            used = sum(p["usd"] for p in mine)
+            used = 0.0 if mirror else sum(p["usd"] for p in mine)
             usd = notional(eq, p_sl, s, mlev, used, slots)
             if usd < 10:
                 why = ("geen USDC op je Deribit-rekening" if real and eq < 1 else
@@ -413,7 +430,7 @@ class Scanner:
                 notify.send(f"scalpR scanner: order {base_of(name)} mislukt – {e}")
                 return
             now = int(time.time() * 1000)
-            pos.update(real=real, side=sig["side"], t=pos.get("t", now), eq=eq, lev=round(pos["usd"] / eq, 1),
+            pos.update(real=real, mirror=mirror, side=sig["side"], t=pos.get("t", now), eq=eq, lev=round(pos["usd"] / eq, 1),
                        vol=sig["vol"], hi=sig["hi"], lo=sig["lo"], ref=px, mark=px, pnl=0.0,
                        ref_sl=px * (1 - d * p_sl), ref_tp=px * (1 + d * p_tp))
             self.positions[key] = pos
@@ -568,7 +585,8 @@ class Scanner:
         self.trades.append({"id": name, "base": base_of(name), "side": p["side"], "t": p["t"],
                             "exit_t": int(time.time() * 1000), "entry": p["entry"], "exit": price, "usd": round(p["usd"], 2),
                             "lev": p["lev"], "reason": reason, "pnl": round(pnl, 2),
-                            "pct": round(pnl / p["eq"] * 100, 2), "real": p["real"]})
+                            "pct": round(pnl / p["eq"] * 100, 2), "real": p["real"],
+                            "mirror": p.get("mirror", False)})
         self.event("SLUIT", f"{base_of(name)} {'LONG' if p['side'] == 'buy' else 'SHORT'} {p['lev']}x · {reason}"
                             f"{'' if p['real'] else ' (virtueel)'}", round(pnl, 2))
         if pnl < 0 and name not in self.ignored and self.streak(name, p["real"]) == LOSS_FLAG:
@@ -620,6 +638,12 @@ class Scanner:
                 self._book_virtual(name, p, price, reason)
                 return "gesloten"
             p.update(closing=reason, tries=0)
+            twin = self.positions.get(name + VIRT)
+            if twin and twin.get("mirror"):                 # zelf gesloten: de virtuele tweeling sluit mee op de echte koers
+                try:
+                    self.close(name + VIRT, reason)
+                except Exception as e:
+                    log.warning(f"virtuele tweeling {name}: {e}")
             for _ in range(3):
                 x = self.api.usdc_positions().get(name)
                 if not x:
@@ -756,7 +780,7 @@ class Scanner:
                 "events": list(self.events)[-60:][::-1], "hist": list(self.hist),
                 "bank": self.bank, "bank_start": self.bank_start, "curve": self.curve[-400:],
                 "trades": real[-100:][::-1] + virt[-100:][::-1], "days": self.day,
-                "real_curve": self._real_curve(real), "real": agg(real), "virt": agg(virt),
+                "real_curve": self._real_curve(real), "real": agg(real), "virt": agg(virt), "virt_mirror": agg([t for t in virt if t.get("mirror")]),
                 "server_time": int(time.time() * 1000)}
 
     @staticmethod

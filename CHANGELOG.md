@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.2.0
+
+- Elke testnet-trade loopt nu tegelijk ook in het virtuele portfolio, op echte mainnet-koersen, ook als de virtuele plekken vol zijn. Sluit je een testnet-trade zelf, dan sluit de virtuele mee. Signalen die testnet overslaat blijven virtueel ook meedoen.
+- De virtuele kaart toont apart het resultaat van de trades die samen met testnet liepen.
+- Het virtuele portfolio begint bij deze update eenmalig opnieuw met $300. De oude gegevens staan in `data/scanner_state_voor_4.2.json`. Bij "Virtueel opnieuw beginnen" kies je zelf het bedrag.
+
 ## 4.1.0
 
 - Markten negeren: verliest een markt 3 keer op rij (virtueel of testnet/echt), dan vraagt scalpR of je ze wilt negeren of houden. Ook als melding via Telegram/ntfy.

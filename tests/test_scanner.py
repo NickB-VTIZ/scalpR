@@ -219,7 +219,7 @@ def test_virtual_mode_never_sends_orders_and_survives_restart():
 
 def test_empty_book_is_skipped_without_order():
     sc, a = make(); a.depth = 0; sc.scan()
-    assert not a.calls and not real(sc) and sc.events[-1]["kind"] == "OVERSLAAN" and "leeg" in sc.events[-1]["text"]
+    assert not a.calls and not real(sc) and sc.events[-2]["kind"] == "OVERSLAAN" and "leeg" in sc.events[-2]["text"]
 
 
 def test_thin_book_shrinks_position():
@@ -234,7 +234,7 @@ def test_unfilled_and_partial_orders(ratio):
         amt = sc.positions[NAME]["amount"]
         assert amt < a.calls[0][2] and len(a.orders) == 2 and all(o[2] == amt == a.pos[NAME] for o in a.orders)
     else:
-        assert not real(sc) and not a.orders and not a.usdc_positions() and sc.events[-1]["kind"] == "OVERSLAAN"
+        assert not real(sc) and not a.orders and not a.usdc_positions() and sc.events[-2]["kind"] == "OVERSLAAN"
 
 
 def test_does_not_touch_manually_opened_position():
@@ -265,11 +265,32 @@ def test_virtual_trades_while_bot_is_paused_and_after_restart():
     assert again.positions and again.settings["mode"] == "signaal"
 
 
-def test_virtual_bank_waits_for_real_equity():
-    sc, a = make(); sc.engine.st["equity_usd"] = None; sc.scan()
-    assert sc.bank is None and NAME + S.VIRT not in sc.positions
-    sc.engine.st["equity_usd"] = 238.0; sc.scan()
-    assert sc.bank_start == 238.0 and NAME + S.VIRT in sc.positions
+def test_virtual_mirrors_every_real_trade():
+    sc, a = make(virt_positions=1); sc.scan()
+    assert sc.bank_start == 300 and sc.positions[NAME + S.VIRT]["mirror"]
+    # virtueel vol + wachttijd: de echte trade loopt toch mee
+    sc, a = make(virt_positions=1)
+    sc.positions["X_USDC-PERPETUAL" + S.VIRT] = {"real": False, "side": "buy", "usd": 6000, "pnl": 0}
+    sc.cool[NAME + S.VIRT] = time.time() + 999
+    sc.scan()
+    assert NAME in sc.positions and sc.positions[NAME + S.VIRT]["mirror"] and sc.positions[NAME + S.VIRT]["lev"] <= 20
+    del sc.positions["X_USDC-PERPETUAL" + S.VIRT]
+    sc.close(NAME)                                                     # zelf sluiten sluit beide
+    assert not sc.positions and sorted(t["real"] for t in sc.trades) == [False, True]
+    assert sc.view()["virt_mirror"]["n"] == 1
+
+
+def test_update_resets_virtual_once_with_backup():
+    sc, a = make()
+    old = {"bank": 145.0, "bank_start": 197.0, "curve": [[1, 145]], "day": {"virt": {"date": "x"}},
+           "trades": [{"id": NAME, "real": False, "pnl": -1, "exit_t": 1}, {"id": NAME, "real": True, "pnl": 2, "exit_t": 1}],
+           "positions": {NAME: {"real": True, "pnl": 0}, NAME + S.VIRT: {"real": False, "pnl": 0}}}
+    sc._write(sc.state_file, old)
+    new = S.Scanner(Eng(), sc.dir, "testnet", api=a, market=a)
+    assert new.bank == new.bank_start == 300 and list(new.positions) == [NAME] and [t["real"] for t in new.trades] == [True]
+    assert S.Scanner._load(os.path.join(sc.dir, "scanner_state_voor_4.2.json"), {})["bank"] == 145.0
+    new.bank = 280.0; new.save()
+    assert S.Scanner(Eng(), sc.dir, "testnet", api=a, market=a).bank == 280.0        # geen tweede reset
 
 
 def test_trading_account_error_does_not_stop_virtual_scan():
@@ -280,7 +301,7 @@ def test_trading_account_error_does_not_stop_virtual_scan():
 
 
 def test_old_state_is_migrated():
-    sc, a = make(); sc._write(sc.state_file, {"positions": {NAME: {"real": False}}})
+    sc, a = make(); sc._write(sc.state_file, {"virt_v": 2, "positions": {NAME: {"real": False}}})
     assert list(S.Scanner(Eng(), sc.dir, "testnet", api=a, market=a).positions) == [NAME + S.VIRT]
 
 
