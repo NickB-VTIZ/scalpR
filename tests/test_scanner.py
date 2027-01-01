@@ -318,6 +318,35 @@ def test_close_on_empty_book_keeps_stop_and_keeps_trying(monkeypatch):
     assert sc.trades[-1]["pnl"] == pytest.approx(-sum(f["fee"] for f in a.fills), abs=.02)
 
 
+def test_force_close_and_release(monkeypatch):
+    monkeypatch.setattr(S.time, "sleep", lambda s: None)
+    sc, a = make(); sc.scan(); long = sc.positions[NAME]["side"] == "buy"; assert long
+    base = a.order_book
+    def far(n, depth=20): return {**base(n), "bids": [[a.last() * .92, 1e6]], "asks": [[a.last() * 1.1, 1e6]]}
+    a.order_book = far; sent = []
+    a.close_limit = lambda n, px: sent.append(px) or a.orders.append(("close", "sell", 1, px))
+    assert sc.close(NAME) == "bezig"
+    p = sc.positions[NAME]
+    assert p["exit"]["pct"] == 8.0 and p["exit"]["part"] == 100 and "8%" in p["note"] and min(sent) > a.last() * .969
+    sc.close(NAME, force=True)
+    assert sent[-1] == pytest.approx(a.last() * .92, rel=1e-3)
+    sc.release(NAME)
+    assert NAME not in sc.positions and sc.trades[-1]["reason"] == "losgelaten" and a.usdc_positions()
+    assert {o[0] for o in a.orders} == {"sl", "tp"}                     # op Deribit beschermd achtergelaten
+    sc.cool.clear(); a.order_book = base; sc.scan()
+    assert NAME not in sc.positions                                     # geen nieuwe trade bovenop de losgelaten positie
+    live, _ = make(mode="live"); live.scan()
+    with pytest.raises(RuntimeError):
+        live.release(NAME)
+
+
+def test_entry_needs_exit_liquidity():
+    sc, a = make(); base = a.order_book
+    a.order_book = lambda n, depth=20: {**base(n), "bids": [[a.last() - .01, 2.0]]}
+    sc.scan()
+    assert sc.positions[NAME]["amount"] == 2.0
+
+
 def test_missing_stop_is_restored_or_position_closed():
     sc, a = make(); sc.scan(); p = sc.positions[NAME]
     a.orders.clear(); sc.monitor()                                      # toestand na de oude sluitknop

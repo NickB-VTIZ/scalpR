@@ -455,6 +455,8 @@ class Scanner:
         ref = (asks if long else bids)[0][0]
         room = p_sl / 4                                     # hooguit een kwart van de stopafstand aan slippage
         depth = sum(a for p, a in (asks if long else bids) if (p - ref) * d <= ref * room)
+        back = (bids if long else asks)                     # kunnen we er straks ook weer uit?
+        depth = min(depth, sum(a for p, a in back if abs(p - back[0][0]) <= back[0][0] * 0.01))
         amount = quantize(min(usd / ref, depth), spec["min_trade_amount"], ROUND_FLOOR)
         if amount <= 0 or amount * ref < 10:
             raise Skip(f"te weinig aanbod in het orderboek op {self.mode}")
@@ -495,7 +497,7 @@ class Scanner:
         self.event("ALARM", f"{base_of(name)} kon niet gesloten worden – sluit manueel op Deribit!")
         notify.send(f"⚠️ scalpR scanner: {base_of(name)} staat mogelijk open ZONDER stop. Sluit manueel op Deribit!")
 
-    def _push_close(self, name, x, attempt):
+    def _push_close(self, name, x, attempt, force=False):
         """Eén sluitpoging: agressieve limietorder. Wat niet meteen vult blijft liggen; de stop blijft actief."""
         self.refresh_specs()                                # na een herstart zijn de tickgroottes nog niet geladen
         size = x.get("size_currency") or x["size"]
@@ -504,13 +506,28 @@ class Scanner:
         book = self.api.order_book(name)
         mark = book.get("mark_price") or x.get("mark_price")
         price = mark * (1 - d * CLOSE_STEPS[min(attempt, len(CLOSE_STEPS) - 1)])
+        takers = book.get("bids" if d > 0 else "asks") or []
+        left, value, worst = abs(size), 0.0, None
+        for px, a in takers:                                # wat levert nu meteen sluiten op?
+            q = min(left, a); value += q * px; left -= q; worst = px
+            if left <= 0:
+                break
+        got = abs(size) - left
+        exit_ = {"pct": round((value / got / mark - 1) * -d * 100, 1), "cost": round(abs(value - got * mark), 2),
+                 "part": round(got / abs(size) * 100)} if got > 0 else None
+        if force and worst:                                 # jij koos: sluiten tegen de beste beschikbare prijs
+            price = min(price, worst) if d > 0 else max(price, worst)
         price = min(max(price, book.get("min_price") or 0), book.get("max_price") or float("inf"))
         self.api.close_limit(name, quantize(price, tick_for(self.trade_specs.get(name) or self.specs.get(name) or {}, price)))
+        return exit_
 
     def _continue_close(self, name, p, x):
         try:
-            self._push_close(name, x, p.get("tries", 0))
-            p["note"] = f"te weinig aanbod op {self.mode}, blijft proberen"
+            e = p["exit"] = self._push_close(name, x, p.get("tries", 0), p.get("force", False))
+            who = "kopers" if p["side"] == "buy" else "verkopers"
+            p["note"] = (f"geen {who} op {self.mode}" if not e else
+                         f"beste prijs ligt {abs(e['pct']):g}% slechter dan de markprijs (kost ongeveer ${e['cost']:,.0f})"
+                         if e["pct"] > 3 else "order ligt klaar, wacht op vulling")
         except Exception as e:
             p["note"] = str(e)[:160]
             log.warning(f"sluiten {name}: {e}")
@@ -626,7 +643,27 @@ class Scanner:
         self.api.cancel_all(name)                           # resterende stop of target opruimen
         self._finish(name, p, price, reason, pnl)
 
-    def close(self, key, reason="handmatig"):
+    def release(self, key):
+        """Enkel testnet: positie afboeken op de markprijs en niet meer volgen. Op Deribit blijft ze staan, met haar stop."""
+        with self.lock:
+            p = self.positions.get(key)
+            if not p or not p["real"]:
+                raise RuntimeError("deze positie staat niet (meer) open")
+            if self.mode != "testnet":
+                raise RuntimeError("loslaten kan enkel op testnet")
+            x = self.api.usdc_positions().get(key)
+            if x:                                           # bescherming terugzetten die tijdens het sluiten geannuleerd werd
+                p["mark"] = x.get("mark_price") or p["mark"]
+                try:
+                    self.api.cancel_limits(key)
+                    self._protect(key, p, x)
+                except Exception as e:
+                    log.warning(f"loslaten {key}: {e}")
+            d = 1 if p["side"] == "buy" else -1
+            pnl = (p["mark"] - p["entry"]) * p["amount"] * d - p["usd"] * TAKER * 2
+            self._finish(key, p, p["mark"], "losgelaten", pnl)
+
+    def close(self, key, reason="handmatig", force=False):
         name = key.removesuffix(VIRT)
         with self.lock:
             p = self.positions.get(key)
@@ -637,7 +674,7 @@ class Scanner:
                 price = t.get("best_bid_price" if p["side"] == "buy" else "best_ask_price") or p["mark"]
                 self._book_virtual(name, p, price, reason)
                 return "gesloten"
-            p.update(closing=reason, tries=0)
+            p.update(closing=reason, tries=0, force=force)
             twin = self.positions.get(name + VIRT)
             if twin and twin.get("mirror"):                 # zelf gesloten: de virtuele tweeling sluit mee op de echte koers
                 try:
@@ -676,7 +713,7 @@ class Scanner:
         """Aantal verliezen op rij. Zelf gesloten trades tellen niet mee, en niets van vóór je keuze 'houden'."""
         n = 0
         for t in reversed(self.trades):
-            if t["id"] != name or t["real"] != real or t["reason"].startswith(("handmatig", "noodstop")):
+            if t["id"] != name or t["real"] != real or t["reason"].startswith(("handmatig", "noodstop", "losgelaten")):
                 continue
             if t["pnl"] >= 0 or t["exit_t"] <= self.kept.get(name, 0):
                 break

@@ -71,6 +71,7 @@ details.card>summary{cursor:pointer;font-weight:600}details.card[open]>summary{m
 <header>
   <h1><img src="/static/icon.svg" width="26" height="26" alt="">scalpR Terminal</h1>
   <span class="badge" id="env">–</span><span class="badge" id="run">–</span>
+  <button id="bUp" style="display:none;border-color:var(--acc)"></button>
   <span class="sp"></span>
   <span class="sub">volgende scan over <span class="cd" id="cd">–</span></span>
   <a class="btn" href="/btc">BTC-strategieën</a>
@@ -190,6 +191,11 @@ function pfCard(real) {
   <dl><div><dt>Open</dt><dd>${pos.length} · ${sg(open)}</dd></div><div><dt>Hefboom nu</dt><dd>${nf(lev, 1)}x</dd></div><div><dt>Vandaag</dt><dd>${sg(today.pnl)}</dd></div><div><dt>Totaal</dt><dd>${sg(a.pnl)}</dd></div>
   <div><dt>Trades</dt><dd>${a.n}</dd></div><div><dt>Winrate</dt><dd>${a.n ? nf(a.winrate, 0) + '%' : '–'}</dd></div><div><dt>Profit factor</dt><dd>${a.pf == null ? '–' : nf(a.pf)}</dd></div><div><dt>Max. hefboom</dt><dd>${nf(d.settings.max_leverage, 0)}x</dd></div></dl>${!real && d.env !== 'dry' ? `<div class="sub" style="margin-top:8px">Waarvan samen met ${d.env === 'live' ? 'echt' : 'testnet'}: ${d.virt_mirror.n} trades · ${sg(d.virt_mirror.pnl)}${d.virt_mirror.pf == null ? '' : ` · profit factor ${nf(d.virt_mirror.pf)}`}</div>` : ''}`;
 }
+function actions(p) {
+  const b = (x, l) => `<button data-close="${esc(p.key)}"${x} style="padding:4px 10px;margin:2px">${l}</button>`;
+  if (!p.closing) return b('', 'Sluiten');
+  return `${p.exit && p.exit.pct > 3 && !p.force ? b(' data-how="force"', 'Toch sluiten') : ''}${D.env === 'testnet' ? b(' data-how="release"', 'Loslaten') : ''}<div class="sub" style="white-space:normal;min-width:190px;text-align:right">Wordt gesloten${p.note ? ': ' + esc(p.note) : ''}</div>`;
+}
 function render() {
   const d = D, s = d.st;
   if (!PF) PF = d.real_mode ? 'real' : 'virt';
@@ -207,8 +213,8 @@ function render() {
   document.title = pos.length ? `${pos.map(p => p.base).join(', ')} ${usd(pos.reduce((q, p) => q + p.pnl, 0))} | scalpR` : 'scalpR Terminal';
   $('posT').textContent = `Open posities, ${nm}`; $('trT').textContent = `Gesloten trades, ${nm}`; $('curveT').textContent = `Verloop, ${nm}`;
   $('bReset').style.display = isReal() ? 'none' : '';
-  $('pos').innerHTML = pos.length ? '<tr><th>Markt</th><th>Grootte</th><th>Hefboom</th><th>Instap</th><th>Nu</th><th>Stop</th><th>Target</th><th>Sinds</th><th>PnL</th><th></th></tr>' + pos.map(p =>
-    `<tr><td><button data-id="${esc(p.id)}" style="padding:0;border:0;background:none"><b class="${p.side === 'buy' ? 'up' : 'dn'}">${p.side === 'buy' ? 'LONG' : 'SHORT'}</b> ${esc(p.base)}</button></td><td>${usd(p.usd, 0)}</td><td>${nf(p.lev, 1)}x</td><td>${price(p.entry)}</td><td>${price(p.mark)}</td><td>${price(p.sl)}</td><td>${price(p.tp)}</td><td>${dt(p.t)}</td><td>${sg(p.pnl)}</td><td><button data-close="${esc(p.key)}" style="padding:4px 10px">${p.closing ? 'Nu opnieuw' : 'Sluiten'}</button>${p.closing ? `<div class="sub" style="white-space:normal;min-width:150px">Wordt gesloten${p.note ? ': ' + esc(p.note) : ''}</div>` : ''}</td></tr>`).join('') : `<tr><td class="sub">Geen open positie. ${isReal() && !d.real_mode ? 'Echte orders staan op pauze.' : 'Bij het volgende signaal opent hij er vanzelf een.'}</td></tr>`;
+  $('pos').innerHTML = pos.length ? '<tr><th>Markt</th><th></th><th>PnL</th><th>Grootte</th><th>Hefboom</th><th>Instap</th><th>Nu</th><th>Stop</th><th>Target</th><th>Sinds</th></tr>' + pos.map(p =>
+    `<tr><td><button data-id="${esc(p.id)}" style="padding:0;border:0;background:none"><b class="${p.side === 'buy' ? 'up' : 'dn'}">${p.side === 'buy' ? 'LONG' : 'SHORT'}</b> ${esc(p.base)}</button></td><td>${actions(p)}</td><td>${sg(p.pnl)}</td><td>${usd(p.usd, 0)}</td><td>${nf(p.lev, 1)}x</td><td>${price(p.entry)}</td><td>${price(p.mark)}</td><td>${price(p.sl)}</td><td>${price(p.tp)}</td><td>${dt(p.t)}</td></tr>`).join('') : `<tr><td class="sub">Geen open positie. ${isReal() && !d.real_mode ? 'Echte orders staan op pauze.' : 'Bij het volgende signaal opent hij er vanzelf een.'}</td></tr>`;
   $('trades').innerHTML = trades.length ? '<tr><th>Markt</th><th>In</th><th>Uit</th><th>Hefboom</th><th>Grootte</th><th>Instap</th><th>Uitstap</th><th>Reden</th><th>PnL</th><th>Rekening</th></tr>' + trades.map(t =>
     `<tr><td><b class="${t.side === 'buy' ? 'up' : 'dn'}">${t.side === 'buy' ? 'LONG' : 'SHORT'}</b> ${esc(t.base)}${t.mirror ? ` <span class="sub">+ ${d.env === 'live' ? 'echt' : 'testnet'}</span>` : ''}</td><td>${dt(t.t)}</td><td>${dt(t.exit_t)}</td><td>${nf(t.lev, 1)}x</td><td>${usd(t.usd, 0)}</td><td>${price(t.entry)}</td><td>${price(t.exit)}</td><td>${t.reason}</td><td>${sg(t.pnl)}</td><td>${pc(t.pct)}</td></tr>`).join('') : '<tr><td class="sub">Nog geen gesloten trades.</td></tr>';
   // gewonnen trades sinds de vorige verversing: munten naar de kluis
@@ -348,8 +354,10 @@ document.addEventListener('click', async e => {
   const t = e.target.closest('[data-close],[data-id],[data-pf],[data-chip],[data-mk]'); if (!t) return;
   try {
     if (t.dataset.id) return choose(t.dataset.id);
-    if (t.dataset.close) { const p = D.positions.find(x => x.key === t.dataset.close); if (!p || !confirm(`${p.base} ${p.real ? '' : '(virtueel) '}nu sluiten tegen marktprijs?`)) return; t.disabled = true; t.textContent = 'Bezig…'; toast(`${p.base} wordt gesloten…`);
-      try { const r = await api('/api/scanner/close', {id: t.dataset.close}); toast(r.status === 'bezig' ? `${p.base}: te weinig aanbod. scalpR blijft elke 5 s proberen.` : 'Positie gesloten', r.status === 'bezig'); } finally { tick(); } return; }
+    if (t.dataset.close) { const p = D.positions.find(x => x.key === t.dataset.close), how = t.dataset.how; if (!p) return;
+      const ask = how === 'force' ? `${p.base} sluiten tegen de beste beschikbare prijs?\n\nDie is nu ongeveer ${nf(Math.abs(p.exit.pct), 1)}% slechter dan de markprijs. Dat kost je rond $${nf(p.exit.cost, 0)}${p.exit.part < 100 ? ` en sluit nu maar ${p.exit.part}% van de positie` : ''}.` : how === 'release' ? `${p.base} loslaten?\n\nscalpR boekt de positie af op de markprijs en volgt ze niet meer. De plek komt vrij. Op Deribit testnet blijft ze staan met haar stop en target, ook na een NOODSTOP.` : `${p.base} ${p.real ? '' : '(virtueel) '}nu sluiten tegen marktprijs?`;
+      if (!confirm(ask)) return; t.disabled = true; t.textContent = 'Bezig…'; toast(`${p.base} wordt gesloten…`);
+      try { const r = await api('/api/scanner/close', {id: t.dataset.close, force: how === 'force', release: how === 'release'}); toast(r.status === 'losgelaten' ? `${p.base} losgelaten, de plek is vrij` : r.status === 'bezig' ? `${p.base}: te weinig aanbod. scalpR blijft elke 5 s proberen.` : 'Positie gesloten', r.status === 'bezig'); } finally { tick(); } return; }
     if (t.dataset.mk) { const ids = t.dataset.ids.split(','), a = t.dataset.mk; t.disabled = true; try { await api('/api/scanner/markets', {ids, action: a}); toast({ignore: ids.length > 1 ? `${ids.length} markten genegeerd` : 'Markt genegeerd', keep: 'Markt blijft meedoen', restore: 'Markt doet weer mee'}[a]); } finally { t.disabled = false; tick(); } return; }
     if (t.dataset.pf) { PF = t.dataset.pf; PICKED = false; render(); return drawChart(); }
     const g = t.dataset.chip; OFF.has(g) ? OFF.delete(g) : OFF.add(g); t.setAttribute('aria-pressed', !OFF.has(g)); drawRadar();
@@ -371,7 +379,22 @@ function renderBt(r) {
 async function pollBt() { try { const b = await api('/api/scanner/backtest'); $('bBt').disabled = b.running; $('btS').textContent = b.running ? 'Bezig: ' + (b.progress || '') : b.error ? 'Mislukt: ' + b.error : ''; if (b.result) renderBt(b.result); if (b.running) setTimeout(pollBt, 1500); } catch (e) { $('btS').textContent = e.message; } }
 $('bBt').onclick = async () => { if (DIRTY && !confirm('Je hebt niet-opgeslagen instellingen. De backtest gebruikt de opgeslagen instellingen. Toch starten?')) return; try { $('btOut').innerHTML = ''; await api('/api/scanner/backtest', {days: +$('btD').value, top: +$('btN').value}); pollBt(); } catch (e) { toast(e.message, true); } };
 async function tick() { try { D = await api('/api/scanner'); CSRF = D.csrf; render(); await drawChart(); } catch (e) { $('err').style.display = 'block'; $('err').textContent = 'Kan scalpR niet bereiken: ' + e.message; } }
-sizeField(); tick().then(pollBt); setInterval(tick, 5000); addEventListener('resize', () => { sizeField(); if (D) { drawRadar(); drawHist(); drawCurve(); } });
+// ---------- updates ----------
+let UP = null;
+async function checkUpdate() {
+  let u; try { u = await api('/api/update'); } catch (e) { if (UP) setTimeout(checkUpdate, 3000); return; }          // app herstart even
+  const b = $('bUp'), s = u.status;
+  if (UP && u.current === UP) { toast(`Bijgewerkt naar v${UP}`); return setTimeout(() => location.reload(), 1200); }
+  if (UP && !u.busy && s && s.state === 'fout' && s.version === UP) { toast(`Update mislukt: ${s.text}`, true); UP = null; }
+  if (u.busy && !UP) UP = u.status && u.status.version || u.latest;
+  b.style.display = u.available || UP ? '' : 'none'; b.disabled = !!UP; b.dataset.helper = u.helper ? 1 : ''; b.dataset.v = u.latest || '';
+  b.textContent = UP ? `Bijwerken naar v${UP}: ${s && s.state === 'bezig' ? s.text : 'wachten op start'}…` : `⬆ Update naar v${u.latest}`;
+  document.querySelector('h1').title = `v${u.current}`;
+  if (UP) setTimeout(checkUpdate, 3000);
+}
+$('bUp').onclick = async () => { const v = $('bUp').dataset.v; if (!$('bUp').dataset.helper) return toast('De update-helper draait niet. Werk bij via het app-dashboard.', true); if (!confirm(`scalpR bijwerken naar v${v}?\n\nDe app is ongeveer een minuut weg. Open posities houden hun stop en target op Deribit.`)) return; try { const r = await api('/api/update', {}); UP = r.version; checkUpdate(); } catch (e) { toast(e.message, true); } };
+setInterval(() => UP || checkUpdate(), 300000);
+sizeField(); tick().then(pollBt).then(checkUpdate); setInterval(tick, 5000); addEventListener('resize', () => { sizeField(); if (D) { drawRadar(); drawHist(); drawCurve(); } });
 </script>
 </body>
 </html>

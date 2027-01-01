@@ -18,3 +18,17 @@ services:
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
+
+  # Voert updates uit die je in de app aanklikt. Geen poorten, geen sleutels; enkel deze container mag aan Docker.
+  updater:
+    image: docker:cli
+    container_name: scalpr-updater
+    restart: unless-stopped
+    entrypoint: ["sh", "updater.sh"]
+    working_dir: ${SCALPR_DIR:-/volume1/docker/scalpR}
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - ${SCALPR_DIR:-/volume1/docker/scalpR}:${SCALPR_DIR:-/volume1/docker/scalpR}
+    logging:
+      driver: json-file
+      options: { max-size: "1m", max-file: "2" }

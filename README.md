@@ -13,7 +13,8 @@ mkdir -p data                          # Synology maakt bind-mountmappen niet ze
 sudo docker compose pull && sudo docker compose up -d
 ```
 Voeg daarna `apps.config.snippet.json` toe aan `/volume1/docker/apps.config.json` (array `apps`).
-Vanaf dan bijwerken/terugrollen via het dashboard.
+Vanaf dan bijwerken in de app zelf (knop **Update naar vX.Y.Z**), of bijwerken/terugrollen via het dashboard.
+Staat de map niet in `/volume1/docker/scalpR`, zet dan `SCALPR_DIR` in `.env`.
 
 ## Wachtwoord
 Aanbevolen: `sudo docker exec -it scalpr python passwd.py` (gehasht in `./data/auth.json`, geen herstart nodig,

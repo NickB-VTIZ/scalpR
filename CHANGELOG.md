@@ -1,5 +1,12 @@
 # Changelog
 
+## 4.3.0
+
+- Updates vanuit de app: is er een nieuwe versie, dan verschijnt bovenaan **Update naar vX.Y.Z**. Een aparte container (`scalpr-updater`) voert de update uit en zet de vorige versie terug als de nieuwe niet start. De app zelf krijgt geen toegang tot Docker. Het app-dashboard blijft ook werken.
+- Vastzittende posities: je ziet nu wat meteen sluiten kost, en kiest **Toch sluiten** (beste beschikbare prijs) of op testnet **Loslaten** (afboeken en de plek vrijgeven).
+- Instappen gebeurt alleen nog als er ook genoeg aanbod is om er weer uit te raken.
+- Knoppen en PnL staan vooraan in de tabel met posities, zodat je op gsm niet hoeft te schuiven.
+
 ## 4.2.0
 
 - Elke testnet-trade loopt nu tegelijk ook in het virtuele portfolio, op echte mainnet-koersen, ook als de virtuele plekken vol zijn. Sluit je een testnet-trade zelf, dan sluit de virtuele mee. Signalen die testnet overslaat blijven virtueel ook meedoen.

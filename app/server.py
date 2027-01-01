@@ -15,6 +15,7 @@ import strategies
 import tweets
 import optimize
 import scanner as scanner_mod
+import updates
 import engine as engine_mod
 from engine import LOG_BUFFER, MODE, TICK_SECONDS, Engine, read_signals, read_trades, setup_logging, strategy_stats
 
@@ -449,6 +450,22 @@ def tweets_analyse():
     return _tweet_job(fn)
 
 
+# ---------- updates vanuit de app ----------
+@app.get("/api/update")
+@auth
+def update_info():
+    return jsonify(updates.info())
+
+
+@app.post("/api/update")
+@auth
+def update_start():
+    try:
+        return jsonify(ok=True, version=updates.request_update())
+    except RuntimeError as e:
+        return jsonify(error=str(e)), 409
+
+
 # ---------- markt-scanner ----------
 scan_bt = {"running": False, "progress": None, "result": None, "error": None}
 
@@ -486,7 +503,11 @@ def scanner_settings():
 @auth
 def scanner_close():
     try:
-        return jsonify(ok=True, status=scanner.close(str(request.get_json(force=True).get("id"))))
+        b = request.get_json(force=True)
+        if b.get("release"):
+            scanner.release(str(b.get("id")))
+            return jsonify(ok=True, status="losgelaten")
+        return jsonify(ok=True, status=scanner.close(str(b.get("id")), force=bool(b.get("force"))))
     except Exception as e:
         return jsonify(error=str(e)), 400
 
