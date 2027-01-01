@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.1.0
+
+- Markten negeren: verliest een markt 3 keer op rij (virtueel of testnet/echt), dan vraagt scalpR of je ze wilt negeren of houden. Ook als melding via Telegram/ntfy.
+- Nieuw overzicht "Resultaat per markt", met virtueel en testnet naast elkaar. Daar kun je elke markt negeren of weer laten meedoen.
+
 ## 4.0.4
 
 - Fix: posities van de scanner sluiten lukte niet bij een dun orderboek, en de oude knop annuleerde dan ook de stop en het target. Sluiten gebeurt nu met een limietorder die elke 5 s opnieuw geplaatst wordt (tot 3 % van de markprijs) tot alles gevuld is. De stop blijft intussen staan.

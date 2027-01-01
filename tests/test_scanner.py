@@ -319,6 +319,30 @@ def test_trades_older_than_24h_use_historical(monkeypatch):
     assert len(api.user_trades(NAME, time.time() * 1000 - 3e8)) == 1 and seen == ["false", "true"]
 
 
+def test_three_losses_flag_ignore_and_keep():
+    sc, a = make()
+    def trade(pnl, real=False, reason="stop"):
+        sc.positions[S.key_of(NAME, real)] = p = {"real": real, "side": "buy", "t": 1, "entry": 100, "usd": 100, "lev": 1, "eq": 1000}
+        sc._finish(NAME, p, 99, reason, pnl); sc.cool.clear()
+        time.sleep(.002)
+    flag = lambda: sc.market_stats()[0]["flag"]
+    trade(-1); trade(-1); trade(-5, reason="handmatig"); trade(-1, real=True)
+    assert not flag()                                            # zelf gesloten telt niet; portfolio's apart
+    trade(-1)
+    assert flag() and [e["kind"] for e in sc.events].count("VLAG") == 1
+    sc.choose_markets([NAME], "keep"); time.sleep(.002); assert not flag()
+    trade(-1); trade(-1); assert not flag()
+    trade(-1); assert flag()
+    sc.choose_markets([NAME, "ONZIN"], "ignore")
+    assert sc.ignored == {NAME} and not flag()
+    sc.scan(); assert not sc.positions and not a.calls           # geen trades meer, ook niet virtueel
+    again = S.Scanner(Eng(), sc.dir, "testnet", api=a, market=a)
+    assert again.ignored == {NAME}
+    sc.choose_markets([NAME], "restore"); sc.scan(); assert len(sc.positions) == 2
+    with pytest.raises(ValueError):
+        sc.choose_markets([NAME], "x")
+
+
 def test_panic_closes_and_manual_close():
     sc, a = make(); sc.scan(); sc.panic()
     assert not a.usdc_positions() and not real(sc) and sc.trades[-1]["reason"] == "noodstop"

@@ -85,6 +85,11 @@ details.card>summary{cursor:pointer;font-weight:600}details.card[open]>summary{m
   <section class="c6"><button class="pf" data-pf="real" style="--pc:#1f6feb" id="pfReal"></button></section>
   <section class="c6"><button class="pf" data-pf="virt" style="--pc:#f7931a" id="pfVirt"></button></section>
 
+  <section class="card c12" id="flagCard" style="display:none;border-color:var(--acc)">
+    <div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0" id="flagT"></h2><button data-mk="ignore" id="flagAll" style="padding:4px 10px">Alles negeren</button></div>
+    <div id="flags"></div>
+  </section>
+
   <section class="card c12" style="position:relative">
     <div class="row" style="justify-content:space-between;margin-bottom:8px"><h2 style="margin:0">Uitbraakveld</h2><div class="chips" id="chips"></div></div>
     <canvas id="field" tabindex="0" aria-label="Alle markten tussen de muren van hun 2-uursbereik"></canvas>
@@ -116,11 +121,17 @@ details.card>summary{cursor:pointer;font-weight:600}details.card[open]>summary{m
   <section class="card c12"><h2 id="trT">Gesloten trades</h2><div class="tw"><table id="trades"></table></div></section>
 
   <details class="card c12">
+    <summary id="mkT">Resultaat per markt</summary>
+    <div class="tw"><table id="mk"></table></div>
+    <div class="sub" style="margin-top:8px">Negeren geldt voor beide portfolio's. Open posities lopen gewoon af met hun stop en target. Een paar trades zeggen nog weinig over een markt.</div>
+  </details>
+
+  <details class="card c12">
     <summary>Backtest op echte Deribit-data</summary>
     <div class="row">Dagen <input type="number" id="btD" value="30" min="3" max="180"> Aantal markten <input type="number" id="btN" value="30" min="1" max="60">
       <button class="go" id="bBt">Start backtest</button><span class="sub" id="btS"></span></div>
     <div id="btOut"></div>
-    <div class="sub" style="margin-top:8px">Gebruikt je opgeslagen instellingen hieronder. De markten met het hoogste volume van vandaag worden getest; munten die intussen verdwenen of ingestort zijn, zitten er dus niet in. Dat maakt het resultaat eerder te mooi dan te slecht.</div>
+    <div class="sub" style="margin-top:8px">Gebruikt je opgeslagen instellingen hieronder. De markten met het hoogste volume van vandaag worden getest; munten die intussen verdwenen of ingestort zijn, zitten er dus niet in, net als markten die je negeert. Dat maakt het resultaat eerder te mooi dan te slecht.</div>
   </details>
 
   <details class="card c12">
@@ -204,17 +215,24 @@ function render() {
   const ids = new Set(d.trades.map(t => t.id + t.exit_t + t.real));
   if (SEEN) d.trades.forEach(t => { if (!SEEN.has(t.id + t.exit_t + t.real)) { toast(`${t.base} gesloten: ${usd(t.pnl)}${t.real ? '' : ' (virtueel)'}`, t.pnl < 0); if (t.pnl > 0 && t.real === isReal()) coins(t.id); } });
   SEEN = ids;
+  // markten
+  const res = m => m ? `${sg(m.pnl)} <span class="sub">${m.w}/${m.n}</span>` : '–', fl = d.markets.filter(m => m.flag), rn = d.env === 'live' ? 'echt' : 'testnet';
+  $('flagCard').style.display = fl.length ? 'block' : 'none'; $('flagAll').style.display = fl.length > 1 ? '' : 'none'; $('flagAll').dataset.ids = fl.map(m => m.id).join();
+  $('flagT').textContent = `${fl.length === 1 ? '1 markt verloor' : fl.length + ' markten verloren'} ${d.loss_flag}x of meer op rij. Negeren?`;
+  $('flags').innerHTML = fl.map(m => `<div class="row" style="justify-content:space-between;padding:6px 0;border-top:1px solid var(--line)"><span><b>${esc(m.base)}</b> ${[m.streak_virt >= d.loss_flag ? `virtueel ${m.streak_virt}x op rij, totaal ${sg(m.virt.pnl)}` : '', m.streak_real >= d.loss_flag ? `${rn} ${m.streak_real}x op rij, totaal ${sg(m.real.pnl)}` : ''].filter(Boolean).join(' · ')}</span><span class="row"><button data-mk="ignore" data-ids="${esc(m.id)}" style="padding:4px 10px">Negeren</button><button data-mk="keep" data-ids="${esc(m.id)}" style="padding:4px 10px">Houden</button></span></div>`).join('');
+  $('mkT').textContent = `Resultaat per markt${d.ignored.length ? ` (${d.ignored.length} genegeerd)` : ''}`;
+  $('mk').innerHTML = d.markets.length ? `<tr><th>Markt</th><th></th><th>Virtueel</th><th>${rn === 'echt' ? 'Echt' : 'Testnet'}</th><th>Verlies op rij</th></tr>` + d.markets.map(m => `<tr style="${m.ignored ? 'opacity:.6' : ''}"><td><b>${esc(m.base)}</b>${m.ignored ? ' <span class="sub">genegeerd</span>' : ''}</td><td><button data-mk="${m.ignored ? 'restore' : 'ignore'}" data-ids="${esc(m.id)}" style="padding:4px 10px">${m.ignored ? 'Weer meedoen' : 'Negeren'}</button></td><td>${res(m.virt)}</td><td>${res(m.real)}</td><td>${Math.max(m.streak_virt, m.streak_real) || '–'}</td></tr>`).join('') : '<tr><td class="sub">Verschijnt na de eerste gesloten trades.</td></tr>';
   // bewegingen
   const mv = [...d.radar].sort((x, y) => y.hour - x.hour), pick = mv.length > 10 ? [...mv.slice(0, 5), ...mv.slice(-5)] : mv, mx = Math.max(0.5, ...pick.map(x => Math.abs(x.hour)));
   if (pick.length) $('movers').innerHTML = pick.map(x => { const w = Math.abs(x.hour) / mx * 50; return `<button class="mv" data-id="${esc(x.id)}"><b>${esc(x.base)}</b><span class="bar"><i style="left:${x.hour >= 0 ? 50 : 50 - w}%;width:${w}%;background:${x.hour >= 0 ? 'var(--up)' : 'var(--dn)'}"></i></span><span class="num">${pc(x.hour)}</span></button>`; }).join('');
   // log
-  const kc = {LONG: 'var(--up)', SHORT: 'var(--dn)', SLUIT: 'var(--txt)', UITBRAAK: 'var(--acc)', FOUT: 'var(--dn)', ALARM: 'var(--dn)'};
+  const kc = {LONG: 'var(--up)', SHORT: 'var(--dn)', SLUIT: 'var(--txt)', UITBRAAK: 'var(--acc)', VLAG: 'var(--acc)', FOUT: 'var(--dn)', ALARM: 'var(--dn)'};
   if (d.events.length) $('log').innerHTML = d.events.map(e => `<div class="lg"><span class="sub">${hm(e.t)}</span><b style="color:${kc[e.kind] || 'var(--mut)'}">${e.kind}</b><span>${esc(e.text)}</span><span class="num">${e.pnl == null ? '' : sg(e.pnl)}</span></div>`).join('');
   drawRadar(); drawHist(); drawCurve();
   if (!$('form').children.length) buildForm();
   if (!PICKED) { const p = pos[0], r = [...d.radar].sort((x, y) => (y.ok - x.ok) || edge(y) - edge(x))[0]; const id = p ? p.id : r && r.id; if (id && id !== SEL) { SEL = id; } }
 }
-const shown = () => Object.keys(D.groups).filter(g => !OFF.has(g)).flatMap(k => D.radar.filter(r => r.group === k));
+const shown = () => Object.keys(D.groups).filter(g => !OFF.has(g)).flatMap(k => D.radar.filter(r => r.group === k && !D.ignored.includes(r.id)));
 const edge = r => Math.min(1, Math.abs(r.pos - 50) / 50);         // 0 = midden van het bereik, 1 = op of voorbij de rand
 function ctx(c) { const w = c.clientWidth, h = c.clientHeight, q = devicePixelRatio || 1; c.width = w * q; c.height = h * q; const g = c.getContext('2d'); g.scale(q, q); return [g, w, h]; }
 function drawRadar() {
@@ -327,11 +345,12 @@ async function drawChart() {
   $('chS').innerHTML = `${price(last.c)}${r ? ` · laatste uur ${pc(r.hour)} · volume ${nf(r.vol, 1)}x` : ''} · stippellijn onderaan = ${nf(D.settings.vol_mult, 1)}x volume`;
 }
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-close],[data-id],[data-pf],[data-chip]'); if (!t) return;
+  const t = e.target.closest('[data-close],[data-id],[data-pf],[data-chip],[data-mk]'); if (!t) return;
   try {
     if (t.dataset.id) return choose(t.dataset.id);
     if (t.dataset.close) { const p = D.positions.find(x => x.key === t.dataset.close); if (!p || !confirm(`${p.base} ${p.real ? '' : '(virtueel) '}nu sluiten tegen marktprijs?`)) return; t.disabled = true; t.textContent = 'Bezig…'; toast(`${p.base} wordt gesloten…`);
       try { const r = await api('/api/scanner/close', {id: t.dataset.close}); toast(r.status === 'bezig' ? `${p.base}: te weinig aanbod. scalpR blijft elke 5 s proberen.` : 'Positie gesloten', r.status === 'bezig'); } finally { tick(); } return; }
+    if (t.dataset.mk) { const ids = t.dataset.ids.split(','), a = t.dataset.mk; t.disabled = true; try { await api('/api/scanner/markets', {ids, action: a}); toast({ignore: ids.length > 1 ? `${ids.length} markten genegeerd` : 'Markt genegeerd', keep: 'Markt blijft meedoen', restore: 'Markt doet weer mee'}[a]); } finally { t.disabled = false; tick(); } return; }
     if (t.dataset.pf) { PF = t.dataset.pf; PICKED = false; render(); return drawChart(); }
     const g = t.dataset.chip; OFF.has(g) ? OFF.delete(g) : OFF.add(g); t.setAttribute('aria-pressed', !OFF.has(g)); drawRadar();
   } catch (x) { toast(x.message, true); }

@@ -491,6 +491,17 @@ def scanner_close():
         return jsonify(error=str(e)), 400
 
 
+@app.post("/api/scanner/markets")
+@auth
+def scanner_markets():
+    b = request.get_json(force=True)
+    try:
+        scanner.choose_markets([str(x) for x in b.get("ids", [])][:200], b.get("action"))
+        return jsonify(ok=True)
+    except ValueError as e:
+        return jsonify(error=str(e)), 400
+
+
 @app.post("/api/scanner/reset-bank")
 @auth
 def scanner_reset_bank():

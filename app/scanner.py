@@ -38,6 +38,7 @@ NON_CRYPTO = {"AAPL", "AMD", "AMZN", "ANTH", "ARM", "AVGO", "BE", "BRENTOIL", "C
               "SOXL", "SOXS", "SPCX", "SPY", "TSLA", "TSM", "WTIOIL"}
 FEE = 0.0005          # voorzichtig: Deribit rekent standaard 0,035 % taker
 TAKER = 0.00035
+LOSS_FLAG = 3          # zoveel verliezen op rij: vraag of de markt genegeerd moet worden
 CANDLE = 300_000
 CLOSE_STEPS = (0.003, 0.006, 0.01, 0.02, 0.03)   # hoe ver van de markprijs een sluitorder mag gaan, per poging
 LEV_CAP = min(float(os.getenv("SCANNER_MAX_LEVERAGE", "20")), 50.0)
@@ -189,6 +190,8 @@ class Scanner:
         self.hist = deque(st.get("hist", []), maxlen=288)       # signalen per 5 minuten
         self.day = st.get("day", {})
         self.cool = st.get("cool", {})
+        self.ignored = set(st.get("ignored", []))               # door jou uitgesloten markten
+        self.kept = st.get("kept", {})                          # markt -> tijdstip van "houden": oudere verliezen tellen niet meer
         self.specs, self.trade_specs, self.specs_t = {}, {}, 0
         self.candles, self.summ, self.radar = {}, {}, []
         self.st = {"last_scan": None, "scan_s": None, "error": None, "markets": 0, "eligible": 0,
@@ -214,7 +217,8 @@ class Scanner:
         self._write(self.state_file, {
             "positions": self.positions, "bank": self.bank, "bank_start": self.bank_start,
             "curve": self.curve[-1000:], "trades": self.trades[-500:], "events": list(self.events),
-            "hist": list(self.hist), "day": self.day, "cool": self.cool})
+            "hist": list(self.hist), "day": self.day, "cool": self.cool,
+            "ignored": sorted(self.ignored), "kept": self.kept})
 
     def update_settings(self, new):
         with self.lock:
@@ -340,7 +344,7 @@ class Scanner:
         self.hist.append({"t": cut, "all": len(found), "ok": sum(1 for _, s in found if s["ok"])})
         self.st.update(last_scan=int(time.time() * 1000), scan_s=round(time.time() - t0, 1),
                        markets=len(self.specs), eligible=len(names), failed=failed)
-        good = sorted((x for x in found if x[1]["ok"]), key=lambda x: -x[1]["vol"])
+        good = sorted((x for x in found if x[1]["ok"] and x[0] not in self.ignored), key=lambda x: -x[1]["vol"])
         for name, sig in good:
             self.event("UITBRAAK", f"{base_of(name)} sloot {'boven 2u-hoog' if sig['side'] == 'buy' else 'onder 2u-laag'}"
                                    f", volume {sig['vol']:.1f}x")
@@ -355,7 +359,7 @@ class Scanner:
     def try_enter(self, name, sig, real):
         with self.lock:
             s, key, main = self.settings, key_of(name, real), real == self.real_mode()
-            if (real and not main) or key in self.positions:
+            if (real and not main) or key in self.positions or name in self.ignored:
                 return
             mine = [p for p in self.positions.values() if p["real"] == real]
             slots = s["max_positions" if real else "virt_positions"]
@@ -567,6 +571,10 @@ class Scanner:
                             "pct": round(pnl / p["eq"] * 100, 2), "real": p["real"]})
         self.event("SLUIT", f"{base_of(name)} {'LONG' if p['side'] == 'buy' else 'SHORT'} {p['lev']}x · {reason}"
                             f"{'' if p['real'] else ' (virtueel)'}", round(pnl, 2))
+        if pnl < 0 and name not in self.ignored and self.streak(name, p["real"]) == LOSS_FLAG:
+            where = self.mode if p["real"] else "virtueel"
+            self.event("VLAG", f"{base_of(name)}: {LOSS_FLAG}x op rij verlies ({where}). Negeren of houden?")
+            notify.send(f"scalpR scanner: {base_of(name)} verloor {LOSS_FLAG}x op rij ({where}). Kies in de app: negeren of houden.")
         if p["real"] or not self.real_mode():
             notify.send(f"scalpR scanner: {base_of(name)} gesloten ({reason}) {'+' if pnl >= 0 else '-'}${abs(pnl):.2f}"
                         f"{'' if p['real'] else ' (virtueel)'}")
@@ -639,6 +647,49 @@ class Scanner:
         if errs:
             raise RuntimeError("; ".join(errs))
 
+    # ---------- markten negeren ----------
+    def streak(self, name, real):
+        """Aantal verliezen op rij. Zelf gesloten trades tellen niet mee, en niets van vóór je keuze 'houden'."""
+        n = 0
+        for t in reversed(self.trades):
+            if t["id"] != name or t["real"] != real or t["reason"].startswith(("handmatig", "noodstop")):
+                continue
+            if t["pnl"] >= 0 or t["exit_t"] <= self.kept.get(name, 0):
+                break
+            n += 1
+        return n
+
+    def choose_markets(self, names, action):
+        """ignore = geen nieuwe trades (open posities lopen gewoon af), keep = vlag weg, restore = weer meedoen."""
+        if action not in ("ignore", "keep", "restore"):
+            raise ValueError("onbekende keuze")
+        with self.lock:
+            known = set(self.specs) | self.ignored | {t["id"] for t in self.trades}
+            for n in names:
+                if n not in known:
+                    continue
+                if action == "ignore":
+                    self.ignored.add(n)
+                else:
+                    self.ignored.discard(n)
+                    self.kept[n] = int(time.time() * 1000)
+            self.save()
+
+    def market_stats(self):
+        out = {}
+        for n in self.ignored:
+            out[n] = {}
+        for t in self.trades:
+            m = out.setdefault(t["id"], {}).setdefault("real" if t["real"] else "virt", {"n": 0, "w": 0, "pnl": 0.0})
+            m["n"] += 1; m["w"] += t["pnl"] > 0; m["pnl"] = round(m["pnl"] + t["pnl"], 2)
+        rows = []
+        for n, m in out.items():
+            sv, sr = self.streak(n, False), self.streak(n, True)
+            rows.append({"id": n, "base": base_of(n), "virt": m.get("virt"), "real": m.get("real"), "streak_virt": sv,
+                         "streak_real": sr, "ignored": n in self.ignored,
+                         "flag": n not in self.ignored and max(sv, sr) >= LOSS_FLAG})
+        return sorted(rows, key=lambda r: (r["virt"] or {"pnl": 0})["pnl"])
+
     # ---------- lus ----------
     def tick(self, now=None):
         now, errs, b = now or time.time(), [], int((now or time.time()) // 300)
@@ -700,6 +751,7 @@ class Scanner:
                     "pf": round(sum(w) / l, 2) if l else None}
         return {"st": self.st, "settings": self.settings, "limits": LIMITS, "groups": GROUPS, "env": self.mode,
                 "real_mode": self.real_mode(), "radar": self.radar,
+                "markets": self.market_stats(), "ignored": sorted(self.ignored), "loss_flag": LOSS_FLAG,
                 "positions": [{"key": k, "id": k.removesuffix(VIRT), "base": base_of(k.removesuffix(VIRT)), **p} for k, p in list(self.positions.items())],
                 "events": list(self.events)[-60:][::-1], "hist": list(self.hist),
                 "bank": self.bank, "bank_start": self.bank_start, "curve": self.curve[-400:],
@@ -794,7 +846,7 @@ def run_backtest(sc, days=30, top=30, progress=lambda m: None, cache_dir=None):
     api = sc._md()
     sc.refresh_specs()
     sc.summ = api.summaries()
-    names, s = sc.eligible()[:top], dict(sc.settings)
+    names, s = [n for n in sc.eligible() if n not in sc.ignored][:top], dict(sc.settings)
     data, levs = {}, {}
     for i, n in enumerate(names, 1):
         progress(f"{base_of(n)} ophalen ({i}/{len(names)})")
