@@ -158,8 +158,15 @@ class Deribit:
         r = self._call("private/get_positions", {"currency": "USDC", "kind": "future"}, private=True)
         return {x["instrument_name"]: x for x in r if x.get("size")}
 
-    def close_position(self, instrument):
-        return self._call("private/close_position", {"instrument_name": instrument, "type": "market"}, private=True)
+    def close_limit(self, instrument, price):
+        """Sluit de volledige positie met een limietorder (Deribit maakt er zelf reduce-only van)."""
+        return self._call("private/close_position",
+                          {"instrument_name": instrument, "type": "limit", "price": price}, private=True)
+
+    def cancel_limits(self, instrument):
+        """Enkel gewone limietorders (target, vorige sluitpoging); de stop blijft staan."""
+        return self._call("private/cancel_all_by_instrument",
+                          {"instrument_name": instrument, "type": "limit"}, private=True)
 
     def order_book(self, instrument, depth=20):
         return self._call("public/get_order_book", {"instrument_name": instrument, "depth": depth})
@@ -168,10 +175,15 @@ class Deribit:
         return self._call("private/get_order_state", {"order_id": order_id}, private=True)
 
     def user_trades(self, instrument, start_ms):
-        r = self._call("private/get_user_trades_by_instrument_and_time", {
-            "instrument_name": instrument, "start_timestamp": int(start_ms),
-            "end_timestamp": int(time.time() * 1000), "count": 1000}, private=True)
-        return r.get("trades", [])
+        """Alle eigen fills sinds start. Deribit geeft standaard enkel de laatste 24 u; ouder zit in 'historical'."""
+        now = int(time.time() * 1000)
+        out = {}
+        for old in ([False, True] if now - start_ms > 23 * 3_600_000 else [False]):
+            r = self._call("private/get_user_trades_by_instrument_and_time", {
+                "instrument_name": instrument, "start_timestamp": int(start_ms), "end_timestamp": now + 60_000,
+                "count": 1000, "historical": "true" if old else "false"}, private=True)
+            out.update({t["trade_id"]: t for t in r.get("trades", [])})
+        return list(out.values())
 
     def stop_mark(self, side, instrument, amount, trigger_price, label="scanner-sl"):
         """Stop op de markprijs: op dunne markten kan één losse trade de last_price doen uitschieten."""

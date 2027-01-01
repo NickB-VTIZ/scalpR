@@ -37,7 +37,9 @@ NON_CRYPTO = {"AAPL", "AMD", "AMZN", "ANTH", "ARM", "AVGO", "BE", "BRENTOIL", "C
               "MU", "NBIS", "NVDA", "OPENAI", "ORCL", "PAXG", "PLTR", "QQQ", "SILVER", "SKHY", "SNDK", "SNXX",
               "SOXL", "SOXS", "SPCX", "SPY", "TSLA", "TSM", "WTIOIL"}
 FEE = 0.0005          # voorzichtig: Deribit rekent standaard 0,035 % taker
+TAKER = 0.00035
 CANDLE = 300_000
+CLOSE_STEPS = (0.003, 0.006, 0.01, 0.02, 0.03)   # hoe ver van de markprijs een sluitorder mag gaan, per poging
 LEV_CAP = min(float(os.getenv("SCANNER_MAX_LEVERAGE", "20")), 50.0)
 POS_CAP = float(os.getenv("SCANNER_MAX_POSITION_USD", "50000"))
 RISK_CAP = max(float(os.getenv("HARD_MAX_RISK_PCT", "10")), 4.0)
@@ -452,21 +454,60 @@ class Scanner:
         except Exception:
             self._emergency_close(name)                     # nooit een positie zonder stop laten staan
             raise
-        return {"amount": filled, "entry": avg, "sl": sl, "tp": tp, "usd": filled * avg, "t": start}
+        return {"amount": filled, "entry": avg, "sl": sl, "tp": tp, "usd": filled * avg, "t": start,
+                "fee_in": sum(t.get("fee") or 0 for t in r.get("trades") or []) or filled * avg * TAKER}
 
     def _emergency_close(self, name):
-        for attempt in range(4):
+        """Positie zonder (volledige) bescherming meteen sluiten."""
+        for attempt in range(6):
             try:
-                if name in self.api.usdc_positions():
-                    self.api.close_position(name)
-                self.api.cancel_all(name)
-                if name not in self.api.usdc_positions():
-                    return
+                x = self.api.usdc_positions().get(name)
+                if not x:
+                    self.api.cancel_all(name)               # kan een nog openstaande instaporder zijn
+                    if name not in self.api.usdc_positions():
+                        return
+                else:
+                    self._push_close(name, x, attempt)
             except Exception as e:
                 log.error(f"noodsluiting {name} poging {attempt + 1}: {e}")
-            time.sleep(1 + attempt)
+            time.sleep(1)
         self.event("ALARM", f"{base_of(name)} kon niet gesloten worden – sluit manueel op Deribit!")
         notify.send(f"⚠️ scalpR scanner: {base_of(name)} staat mogelijk open ZONDER stop. Sluit manueel op Deribit!")
+
+    def _push_close(self, name, x, attempt):
+        """Eén sluitpoging: agressieve limietorder. Wat niet meteen vult blijft liggen; de stop blijft actief."""
+        self.refresh_specs()                                # na een herstart zijn de tickgroottes nog niet geladen
+        size = x.get("size_currency") or x["size"]
+        d = 1 if size > 0 else -1                           # long sluiten = verkopen, dus onder de markprijs
+        self.api.cancel_limits(name)
+        book = self.api.order_book(name)
+        mark = book.get("mark_price") or x.get("mark_price")
+        price = mark * (1 - d * CLOSE_STEPS[min(attempt, len(CLOSE_STEPS) - 1)])
+        price = min(max(price, book.get("min_price") or 0), book.get("max_price") or float("inf"))
+        self.api.close_limit(name, quantize(price, tick_for(self.trade_specs.get(name) or self.specs.get(name) or {}, price)))
+
+    def _continue_close(self, name, p, x):
+        try:
+            self._push_close(name, x, p.get("tries", 0))
+            p["note"] = f"te weinig aanbod op {self.mode}, blijft proberen"
+        except Exception as e:
+            p["note"] = str(e)[:160]
+            log.warning(f"sluiten {name}: {e}")
+        p["tries"] = p.get("tries", 0) + 1
+
+    def _protect(self, name, p, x):
+        """Ontbrekende stop of target opnieuw plaatsen; is de koers al voorbij de stop, dan sluiten."""
+        orders, d = self.api.open_orders(name), 1 if p["side"] == "buy" else -1
+        exit_side, amount = ("sell" if d > 0 else "buy"), abs(x.get("size_currency") or p["amount"])
+        if not any(str(o.get("order_type", "")).startswith("stop") for o in orders):
+            if ((x.get("mark_price") or p["mark"]) - p["sl"]) * d <= 0:
+                p["closing"] = "stop"
+                self.event("STOP", f"{base_of(name)}: koers voorbij de stop, positie wordt gesloten")
+                return
+            self.api.stop_mark(exit_side, name, amount, p["sl"])
+            self.event("HERSTEL", f"{base_of(name)}: ontbrekende stop opnieuw geplaatst")
+        if not any(o.get("order_type") == "limit" for o in orders):
+            self.api.limit(exit_side, name, amount, p["tp"], label="scanner-tp")
 
     # ---------- posities bewaken ----------
     def monitor(self):
@@ -500,6 +541,15 @@ class Scanner:
                     if x:
                         p.update(mark=x.get("mark_price") or p["mark"], pnl=round(x.get("floating_profit_loss") or 0, 2),
                                  liq=x.get("estimated_liquidation_price"))
+                        p.pop("gone", None)
+                        if not p.get("closing") and time.time() - p.get("checked", 0) > 60:
+                            try:
+                                self._protect(name, p, x)
+                                p["checked"] = time.time()
+                            except Exception as e:
+                                log.warning(f"stop controleren {name}: {e}")
+                        if p.get("closing"):
+                            self._continue_close(name, p, x)
                     else:
                         self._book_real(name, p)
             if self.positions or real or virt:
@@ -530,17 +580,23 @@ class Scanner:
         self._finish(name, p, price, reason, pnl)
 
     def _book_real(self, name, p, reason=None):
-        """Exacte PnL uit de fills op Deribit: ontvangen - betaald - fees (alles in USDC)."""
-        fills = self.api.user_trades(name, p["t"])
-        cash = sum((1 if f["direction"] == "sell" else -1) * f["amount"] * f["price"] for f in fills)
-        pnl = cash - sum(f.get("fee") or 0 for f in fills)
-        outs = [f for f in fills if f["direction"] != p["side"]]
-        amt = sum(f["amount"] for f in outs)
+        """PnL uit de sluitende fills op Deribit, na fees. Blijven die weg, dan na 2 minuten een schatting."""
+        reason = reason or p.get("closing")
+        fills = [f for f in self.api.user_trades(name, p["t"] - 60_000) if f["direction"] != p["side"]]
+        amt, d, est = sum(f["amount"] for f in fills), 1 if p["side"] == "buy" else -1, False
+        value, fees = sum(f["amount"] * f["price"] for f in fills), sum(f.get("fee") or 0 for f in fills)
         if amt < p["amount"] * 0.999:
-            return                                          # sluitende fill nog niet zichtbaar: volgende ronde
-        price = sum(f["amount"] * f["price"] for f in outs) / amt
+            p.setdefault("gone", time.time())
+            if time.time() - p["gone"] < 120:
+                return                                      # sluitende fill nog niet zichtbaar: volgende ronde
+            rest, est = p["amount"] - amt, True             # op Deribit weg, maar fills onvindbaar: niet eeuwig open tonen
+            value, fees, amt = value + rest * p["mark"], fees + rest * p["mark"] * TAKER, p["amount"]
+        price = value / amt
+        pnl = (price - p["entry"]) * p["amount"] * d - fees - p.get("fee_in", p["usd"] * TAKER)
         if not reason:
             reason = "stop" if abs(price - p["sl"]) < abs(price - p["tp"]) else "target"
+        if est:
+            reason += " (geschat)"
         self.api.cancel_all(name)                           # resterende stop of target opruimen
         self._finish(name, p, price, reason, pnl)
 
@@ -553,15 +609,21 @@ class Scanner:
             if not p["real"]:
                 t = self._md().ticker(name)
                 price = t.get("best_bid_price" if p["side"] == "buy" else "best_ask_price") or p["mark"]
-                return self._book_virtual(name, p, price, reason)
-            if name in self.api.usdc_positions():
-                self.api.close_position(name)
-            self.api.cancel_all(name)
-            for _ in range(5):
-                if name not in self.api.usdc_positions():
-                    return self._book_real(name, p, reason)
-                time.sleep(0.5)
-            raise RuntimeError(f"{base_of(name)} is niet volledig gesloten – controleer op Deribit")
+                self._book_virtual(name, p, price, reason)
+                return "gesloten"
+            p.update(closing=reason, tries=0)
+            for _ in range(3):
+                x = self.api.usdc_positions().get(name)
+                if not x:
+                    break
+                self._continue_close(name, p, x)
+                time.sleep(0.7)
+            if name not in self.api.usdc_positions():
+                self._book_real(name, p, reason)
+                return "gesloten"
+            self.save()                                     # monitor() blijft elke 5 s verder proberen
+            self.event("SLUITEN", f"{base_of(name)}: nog niet (volledig) gevuld, {p.get('note')}")
+            return "bezig"
 
     def panic(self):
         """Alle echte scanner-posities sluiten. Probeert elke positie, ook als er één mislukt."""
@@ -570,7 +632,8 @@ class Scanner:
         with self.lock:
             for name in [k for k, p in self.positions.items() if p["real"]]:
                 try:
-                    self.close(name, "noodstop")
+                    if self.close(name, "noodstop") == "bezig":
+                        errs.append(f"{base_of(name)} is nog niet gesloten ({self.positions[name].get('note')})")
                 except Exception as e:
                     errs.append(f"{base_of(name)}: {e}")
         if errs:

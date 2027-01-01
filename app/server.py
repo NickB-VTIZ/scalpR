@@ -486,8 +486,7 @@ def scanner_settings():
 @auth
 def scanner_close():
     try:
-        scanner.close(str(request.get_json(force=True).get("id")))
-        return jsonify(ok=True)
+        return jsonify(ok=True, status=scanner.close(str(request.get_json(force=True).get("id"))))
     except Exception as e:
         return jsonify(error=str(e)), 400
 

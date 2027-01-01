@@ -1,5 +1,11 @@
 # Changelog
 
+## 4.0.4
+
+- Fix: posities van de scanner sluiten lukte niet bij een dun orderboek, en de oude knop annuleerde dan ook de stop en het target. Sluiten gebeurt nu met een limietorder die elke 5 s opnieuw geplaatst wordt (tot 3 % van de markprijs) tot alles gevuld is. De stop blijft intussen staan.
+- scalpR controleert elke minuut of stop en target er nog staan en plaatst ze opnieuw. Is de koers al voorbij de stop, dan wordt de positie gesloten.
+- Fix: een positie die op Deribit al weg was, kon in de app open blijven staan. Fills ouder dan 24 uur worden nu ook gevonden, zodat de PnL van lange trades klopt.
+
 ## 4.0.3
 
 - De dagelijkse verliesgrens van de scanner staat uit, voor testnet/echt en virtueel. Weer aanzetten kan bij Instellingen (0 = geen grens).

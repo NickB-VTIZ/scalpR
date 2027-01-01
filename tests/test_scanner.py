@@ -45,10 +45,10 @@ class Api:
     def ticker(self, n): return {"best_bid_price": self.last() - .01, "best_ask_price": self.last() + .01}
     def order_book(self, n, depth=20):
         p, a = self.last(), self.depth
-        return {"asks": [[p, a]] if a else [], "bids": [[p - .01, a]] if a else []}
+        return {"asks": [[p, a]] if a else [], "bids": [[p - .01, a]] if a else [], "mark_price": p}
     def order_state(self, oid): return self.last_order
     def usdc_account(self): return self.eq, self.eq
-    def usdc_positions(self): return {k: {"instrument_name": k, "size": v, "mark_price": self.last(), "floating_profit_loss": 1.0}
+    def usdc_positions(self): return {k: {"instrument_name": k, "size": v, "size_currency": v, "mark_price": self.last(), "floating_profit_loss": 1.0}
                                       for k, v in self.pos.items() if v}
     def fill(self, side, n, amt, px):
         self.pos[n] = round(self.pos.get(n, 0) + (amt if side == "buy" else -amt), 8)
@@ -64,8 +64,13 @@ class Api:
         if self.fail_stop: raise deribit.DeribitError("stop geweigerd")
         self.orders.append(("sl", side, amt, trig))
     def limit(self, side, n, amt, px, **k): self.orders.append(("tp", side, amt, px))
-    def close_position(self, n):
-        a = self.pos[n]; self.fill("sell" if a > 0 else "buy", n, abs(a), self.last())
+    def close_limit(self, n, px):
+        a = self.pos[n]; q = min(abs(a), self.depth)
+        assert abs(px / self.last() - 1) < .031 and (px < self.last()) == (a > 0)
+        if q: self.fill("sell" if a > 0 else "buy", n, q, self.last())
+        if q < abs(a): self.orders.append(("close", "sell" if a > 0 else "buy", abs(a) - q, px))
+    def cancel_limits(self, n): self.orders = [o for o in self.orders if o[0] == "sl"]
+    def open_orders(self, n): return [{"order_type": "stop_market" if o[0] == "sl" else "limit"} for o in self.orders]
     def cancel_all(self, n): self.orders.clear()
     def user_trades(self, n, start): return list(self.fills)
 
@@ -277,6 +282,41 @@ def test_trading_account_error_does_not_stop_virtual_scan():
 def test_old_state_is_migrated():
     sc, a = make(); sc._write(sc.state_file, {"positions": {NAME: {"real": False}}})
     assert list(S.Scanner(Eng(), sc.dir, "testnet", api=a, market=a).positions) == [NAME + S.VIRT]
+
+
+def test_close_on_empty_book_keeps_stop_and_keeps_trying(monkeypatch):
+    monkeypatch.setattr(S.time, "sleep", lambda s: None)
+    sc, a = make(); sc.scan(); amt = sc.positions[NAME]["amount"]
+    a.depth = 0
+    assert sc.close(NAME) == "bezig" and sc.positions[NAME]["closing"] == "handmatig"
+    assert [o[0] for o in a.orders] == ["sl", "close"]                  # stop blijft, één sluitorder ligt klaar
+    a.depth = 10.0; sc.monitor()                                        # deel vult
+    assert a.pos[NAME] == pytest.approx(amt - 10) and NAME in sc.positions
+    a.depth = 1e6; sc.monitor(); sc.monitor()
+    assert NAME not in sc.positions and not a.orders and sc.trades[-1]["reason"] == "handmatig"
+    assert sc.trades[-1]["pnl"] == pytest.approx(-sum(f["fee"] for f in a.fills), abs=.02)
+
+
+def test_missing_stop_is_restored_or_position_closed():
+    sc, a = make(); sc.scan(); p = sc.positions[NAME]
+    a.orders.clear(); sc.monitor()                                      # toestand na de oude sluitknop
+    assert {o[0]: o[3] for o in a.orders} == {"sl": p["sl"], "tp": p["tp"]}
+    a.orders.clear(); p["checked"] = 0; a.px = p["sl"] - .2; sc.monitor(); sc.monitor()
+    assert NAME not in sc.positions and sc.trades[-1]["reason"] == "stop"
+
+
+def test_position_gone_without_fills_does_not_hang():
+    sc, a = make(); sc.scan(); p = sc.positions[NAME]
+    a.pos.clear(); a.fills.clear(); sc.monitor()
+    assert NAME in sc.positions
+    p["gone"] -= 200; sc.monitor()
+    assert NAME not in sc.positions and "geschat" in sc.trades[-1]["reason"]
+
+
+def test_trades_older_than_24h_use_historical(monkeypatch):
+    api, seen = deribit.Deribit("a", "b"), []
+    monkeypatch.setattr(api, "_call", lambda m, q, private: seen.append(q["historical"]) or {"trades": [{"trade_id": "1"}]})
+    assert len(api.user_trades(NAME, time.time() * 1000 - 3e8)) == 1 and seen == ["false", "true"]
 
 
 def test_panic_closes_and_manual_close():
