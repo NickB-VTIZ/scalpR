@@ -24,12 +24,13 @@ log = logging.getLogger("server")
 
 import auth as pwauth
 
-if not pwauth.source():
-    raise SystemExit("Geen wachtwoord: zet UI_PASSWORD in .env of voer 'python passwd.py' uit in de container")
-log.info(f"Wachtwoord voor de webinterface komt uit {pwauth.source()}")
+if pwauth.source():
+    log.info(f"Wachtwoord voor de webinterface komt uit {pwauth.source()}")
+else:
+    log.warning("Nog geen wachtwoord: inloggen kan niet. Voer uit: docker exec -it scalpr python passwd.py")
 
 app = Flask(__name__, static_folder="static")
-app.secret_key = os.getenv("SECRET_KEY") or secrets.token_hex(32)
+app.secret_key = pwauth.session_key()
 app.config.update(SESSION_COOKIE_HTTPONLY=True, SESSION_COOKIE_SAMESITE="Lax",
                   PERMANENT_SESSION_LIFETIME=12 * 3600)
 # cloudflared zet X-Forwarded-Proto: https -> request.is_secure klopt ook achter de tunnel
@@ -84,10 +85,14 @@ def btc_page():
 
 @app.post("/login")
 def login():
-    ip = request.headers.get("CF-Connecting-IP", request.remote_addr)
-    n, t = fails.get(ip, (0, 0))
-    if n >= 5 and time.time() - t < 900:
-        return redirect("/?e=geblokkeerd")
+    if not pwauth.source():
+        return redirect("/?e=geen")
+    # CF-Connecting-IP is te vervalsen als de server ook buiten Cloudflare om bereikbaar is: tel ook het echte adres
+    ip, peer = request.headers.get("CF-Connecting-IP", request.remote_addr), f"peer:{request.remote_addr}"
+    for who, top in ((ip, 5), (peer, 20)):
+        n, t = fails.get(who, (0, 0))
+        if n >= top and time.time() - t < 900:
+            return redirect("/?e=geblokkeerd")
     if pwauth.check(request.form.get("pw", "")):
         session.clear()
         session.update(ok=True, csrf=secrets.token_hex(16))
@@ -95,7 +100,9 @@ def login():
         fails.pop(ip, None)
         log.info(f"Login vanaf {ip}")
         return redirect("/")
-    fails[ip] = (n + 1, time.time())
+    for who in (ip, peer):
+        n, t = fails.get(who, (0, 0))
+        fails[who] = ((n if time.time() - t < 900 else 0) + 1, time.time())
     log.warning(f"Mislukte login vanaf {ip}")
     return redirect("/?e=fout")
 

@@ -86,3 +86,31 @@ def test_updater_rolls_back(nas):
 def test_updater_refuses_unknown(nas, bad):
     st, v, env, log = nas(bad)
     assert st["state"] == "fout" and v == "1.0.0" and "up -d" not in log
+
+
+def test_hostinger_updater(tmp_path):
+    """Het ingebouwde script uit compose.hostinger.yml: bijwerken, weigeren en terugzetten."""
+    import yaml
+    d = yaml.safe_load(open(os.path.join(ROOT, "compose.hostinger.yml")))
+    assert len(open(os.path.join(ROOT, "compose.hostinger.yml")).read()) < 8192 and "ports" not in d["services"]["app"]
+    script = d["services"]["updater"]["entrypoint"][2].replace("$$", "$")
+    app, bin_ = tmp_path / "app", tmp_path / "bin"
+    (app / "data").mkdir(parents=True); bin_.mkdir()
+    (bin_ / "docker").write_text("""#!/bin/sh
+echo "$* [$APP_VERSION]" >> "$LOG"
+case "$*" in
+  *pull*) [ -z "$NOPULL" ] ;;
+  inspect*) if [ -n "$CRASH" ] && grep -q 2.0.0 .env; then echo "true true x"; else echo "true false x"; fi ;;
+esac""")
+    (bin_ / "docker").chmod(0o755)
+
+    def run(version, **env):
+        (app / ".env").write_text("MODE=dry\nAPP_VERSION=1.0.0\nX='a$b'\n"); (app / "data" / "update-request").write_text(version)
+        e = {**os.environ, "PATH": f"{bin_}:{os.environ['PATH']}", "LOG": str(tmp_path / "log"), "ONCE": "1", "STEP": "0", **env}
+        subprocess.run(["sh", "-c", script], cwd=app, env=e, check=True, timeout=60, capture_output=True)
+        return json.loads((app / "data" / "update-status.json").read_text())["state"], (app / ".env").read_text()
+    assert run("2.0.0") == ("klaar", "MODE=dry\nAPP_VERSION=2.0.0\nX='a$b'\n")
+    assert "compose pull app [2.0.0]" in (tmp_path / "log").read_text()
+    for args in ({"version": "2.0.0", "CRASH": "1"}, {"version": "2.0.0", "NOPULL": "1"}, {"version": "1;reboot"}):
+        state, env = run(**args)
+        assert state == "fout" and "APP_VERSION=1.0.0" in env

@@ -8,6 +8,26 @@ import secrets
 AUTH_FILE = os.path.join(os.getenv("DATA_DIR", "/data"), "auth.json")
 
 
+SECRET_FILE = os.path.join(os.getenv("DATA_DIR", "/data"), "session.key")
+
+
+def session_key():
+    """SECRET_KEY uit .env, anders eenmalig zelf gemaakt en bewaard (zo blijf je ingelogd na een herstart)."""
+    if os.getenv("SECRET_KEY"):
+        return os.environ["SECRET_KEY"]
+    try:
+        with open(SECRET_FILE) as f:
+            key = f.read().strip()
+        if len(key) >= 32:
+            return key
+    except OSError:
+        pass
+    key = secrets.token_hex(32)
+    with os.fdopen(os.open(SECRET_FILE, os.O_WRONLY | os.O_CREAT | os.O_TRUNC, 0o600), "w") as f:
+        f.write(key)
+    return key
+
+
 def _hash(pw, salt):
     return hashlib.scrypt(pw.encode(), salt=bytes.fromhex(salt), n=2**14, r=8, p=1).hex()
 

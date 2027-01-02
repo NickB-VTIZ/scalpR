@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.2.0
+
+- `compose.hostinger.yml`: scalpR op een VPS met Traefik (Hostinger Docker Manager), met updates vanuit de app.
+- Zonder wachtwoord start de app nu wel, maar is inloggen geblokkeerd tot je er een instelt met `passwd.py`.
+- Je blijft ingelogd na een herstart, ook zonder `SECRET_KEY`.
+- Aanmeldpogingen worden ook op het echte netwerkadres geteld, zodat een vervalste Cloudflare-header niet helpt.
+
 ## 5.1.0
 
 - scalpR kan verhuizen naar een eigen server (VPS): `server-start.sh` controleert of Deribit bereikbaar is, sluit de poort af voor het internet en start een eigen Cloudflare-tunnel. Stappen in de README. Op de NAS verandert er niets.

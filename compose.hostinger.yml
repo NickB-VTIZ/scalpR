@@ -1,0 +1,76 @@
+# scalpR op een VPS met Traefik (zoals Hostinger), te plaatsen via de Docker Manager als project "scalpr".
+# .env in /docker/scalpr: APP_VERSION, SCALPR_HOST, MODE, DERIBIT_CLIENT_ID, DERIBIT_CLIENT_SECRET, ...
+# Wachtwoord instellen: docker exec -it scalpr python passwd.py
+services:
+  app:
+    image: ghcr.io/nickb-vtiz/scalpr:${APP_VERSION:-latest}
+    container_name: scalpr
+    restart: unless-stopped
+    env_file: .env
+    environment:
+      DATA_DIR: /data
+      TZ: Europe/Brussels
+    volumes:
+      - /docker/scalpr/data:/data
+    healthcheck:
+      test: ["CMD", "python", "-c", "import urllib.request;urllib.request.urlopen('http://127.0.0.1:8088/')"]
+      interval: 10s
+      timeout: 5s
+      start_period: 60s
+    labels:
+      - traefik.enable=true
+      - traefik.http.routers.scalpr.rule=Host(`${SCALPR_HOST}`)
+      - traefik.http.routers.scalpr.entrypoints=websecure
+      - traefik.http.routers.scalpr.tls.certresolver=letsencrypt
+      - traefik.http.services.scalpr.loadbalancer.server.port=8088
+    logging:
+      driver: json-file
+      options: { max-size: "10m", max-file: "3" }
+
+  # Voert updates uit die je in de app aanklikt: enkel versies van het eigen image, geen poorten open.
+  updater:
+    image: docker:cli
+    container_name: scalpr-updater
+    restart: unless-stopped
+    working_dir: /docker/scalpr
+    volumes:
+      - /var/run/docker.sock:/var/run/docker.sock
+      - /docker/scalpr:/docker/scalpr
+    entrypoint:
+      - sh
+      - -c
+      - |
+        D=data
+        st() { printf '{"state":"%s","version":"%s","text":"%s","t":%s}' "$$1" "$$2" "$$3" "$$(date +%s)" > $$D/.st; mv $$D/.st $$D/update-status.json; echo "$$*"; }
+        ver() { sed "s/^APP_VERSION=.*/APP_VERSION=$$1/" .env > $$D/.env.tmp && cat $$D/.env.tmp > .env; rm -f $$D/.env.tmp; }
+        ok() {
+          n=0; last=""
+          for _ in $$(seq 1 45); do
+            touch $$D/updater-alive
+            s=$$(docker inspect -f '{{.State.Running}} {{.State.Restarting}} {{.State.StartedAt}}' scalpr 2>/dev/null)
+            case "$$s" in "true false "*) [ "$$s" = "$$last" ] && n=$$((n+1)) || n=0 ;; *) n=0 ;; esac
+            last="$$s"; [ $$n -ge 7 ] && return 0; sleep $${STEP:-2}
+          done; return 1
+        }
+        up() {
+          v="$$1"; old=$$(sed -n 's/^APP_VERSION=//p' .env | tail -1)
+          echo "$$v" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+$$' || { st fout "" "ongeldig versienummer"; return; }
+          [ -n "$$old" ] || { st fout "$$v" "APP_VERSION ontbreekt in .env"; return; }
+          st bezig "$$v" "image ophalen"
+          APP_VERSION=$$v docker compose pull app || { st fout "$$v" "image ophalen mislukt, niets veranderd"; return; }
+          st bezig "$$v" herstarten; ver "$$v"
+          if docker compose up -d --no-deps app && ok; then st klaar "$$v" bijgewerkt; return; fi
+          ver "$$old"; docker compose up -d --no-deps app
+          st fout "$$v" "nieuwe versie startte niet, vorige versie teruggezet"
+        }
+        while :; do
+          touch $$D/updater-alive
+          if [ -f $$D/update-request ]; then
+            w=$$(head -c 20 $$D/update-request | tr -d '[:space:]'); rm -f $$D/update-request; up "$$w"
+            [ -n "$$ONCE" ] && exit
+          fi
+          sleep $${STEP:-3}
+        done
+    logging:
+      driver: json-file
+      options: { max-size: "1m", max-file: "2" }

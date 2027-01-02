@@ -623,3 +623,17 @@ def test_deribit_retries_settlement(monkeypatch):
         assert False
     except d.DeribitError as e:
         assert "not_enough_funds" in str(e) and len(calls) == 1
+
+
+def test_no_password_blocks_login_and_spoofed_ip_is_limited(monkeypatch):
+    import auth
+    cl = server.app.test_client()
+    monkeypatch.setattr(auth, "source", lambda: None)
+    assert cl.post("/login", data={"pw": ""}).location.endswith("e=geen") and cl.get("/api/status").status_code == 401
+    monkeypatch.undo()
+    server.fails.clear()
+    seen = [cl.post("/login", data={"pw": "x"}, headers={"CF-Connecting-IP": f"9.9.9.{i}"}).location for i in range(22)]
+    assert seen[0].endswith("e=fout") and seen[-1].endswith("e=geblokkeerd")       # wisselende header helpt niet
+    server.fails.clear()
+    monkeypatch.delenv("SECRET_KEY", raising=False)
+    assert auth.session_key() == auth.session_key() and oct(os.stat(auth.SECRET_FILE).st_mode)[-3:] == "600"

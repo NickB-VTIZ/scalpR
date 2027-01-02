@@ -12,5 +12,5 @@ input{background:#0e1116;color:inherit;margin-bottom:10px}button{background:#f79
 .e{color:#f85149;font-size:13px;margin-bottom:10px}</style></head><body>
 <form method="post" action="/login"><h1 style="display:flex;align-items:center;gap:10px"><img src="/static/icon.svg" width="32" height="32" alt="">scalpR</h1><div class="e" id="e"></div>
 <input type="password" name="pw" placeholder="Wachtwoord" autofocus required><button>Inloggen</button></form>
-<script>const e=new URLSearchParams(location.search).get('e');if(e)document.getElementById('e').textContent=e==='geblokkeerd'?'Te veel pogingen, wacht 15 minuten.':'Verkeerd wachtwoord.'</script>
+<script>const e=new URLSearchParams(location.search).get('e');if(e)document.getElementById('e').textContent=e==='geen'?'Er is nog geen wachtwoord ingesteld op de server.':e==='geblokkeerd'?'Te veel pogingen, wacht 15 minuten.':'Verkeerd wachtwoord.'</script>
 </body></html>

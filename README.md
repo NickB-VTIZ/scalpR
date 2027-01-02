@@ -123,6 +123,11 @@ cd /opt/scalpR && sudo sh server-start.sh
 ```
 Open posities houden intussen hun stop en target op Deribit. Terug naar de NAS: omgekeerd, en `.env.verhuisd` weer `.env` noemen.
 
+### VPS met Traefik (Hostinger)
+Gebruik `compose.hostinger.yml` als project `scalpr` in de Docker Manager, met `APP_VERSION`, `SCALPR_HOST` en `MODE` als
+omgeving. Stel daarna het wachtwoord in met `docker exec -it scalpr python passwd.py`. Sleutels zet je in `/docker/scalpr/.env`,
+gevolgd door `cd /docker/scalpr && docker compose up -d`.
+
 ## Live gaan (echt geld)
 
 1. Maak op www.deribit.com een API-sleutel met `account: read`, `trade: read_write`, `wallet: none`. Testnetsleutels werken hier niet.
