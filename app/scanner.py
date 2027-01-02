@@ -46,7 +46,7 @@ POS_CAP = float(os.getenv("SCANNER_MAX_POSITION_USD", "50000"))
 RISK_CAP = max(float(os.getenv("HARD_MAX_RISK_PCT", "10")), 4.0)
 
 DEFAULTS = {"mode": "signaal", "risk_pct": 4.0, "max_leverage": 20.0, "max_position_usd": 5000.0,
-            "max_positions": 1, "virt_positions": 3, "virt_start": 300.0, "virtual": True, "real_start": 0.0, "max_trades_day": 20, "daily_loss_pct": 0.0,
+            "max_positions": 1, "virt_positions": 3, "virt_start": 300.0, "virtual": True, "autostart": True, "real_start": 0.0, "max_trades_day": 20, "daily_loss_pct": 0.0,
             "lookback": 24, "vol_mult": 2.0, "sl_atr": 1.5, "min_stop_pct": 0.4, "tp_r": 2.0,
             "min_volume_musd": 1.0, "max_spread_pct": 0.10, "cooldown_min": 30,
             "groups": {"crypto": True, "meme": True, "overig": True}}
@@ -73,7 +73,8 @@ def clamp(new, base=None):
         s["mode"] = new["mode"]
     if s["mode"] not in MODES:                              # oude stand "uit"
         s["mode"] = "signaal"
-    s["virtual"] = bool(new.get("virtual", s["virtual"]))
+    for k in ("virtual", "autostart"):
+        s[k] = bool(new.get(k, s[k]))
     for g in GROUPS:
         if g in (new.get("groups") or {}):
             s["groups"][g] = bool(new["groups"][g])
@@ -178,6 +179,8 @@ class Scanner:
         self.lock = threading.RLock()                           # orders en posities
         self.pool = ThreadPoolExecutor(4)
         saved = self._load(self.settings_file, {})
+        if saved and saved.get("v", 1) < 3:                 # v5.3.0: virtueel verborgen, niets start nog vanzelf
+            saved.update(virtual=False, autostart=False)
         if saved.get("v", 1) < 2:                           # v4.0.3: dagelijkse verliesgrens staat uit tenzij je ze zelf aanzet
             saved["daily_loss_pct"] = 0
         self.settings = clamp(saved)
@@ -229,14 +232,14 @@ class Scanner:
     def update_settings(self, new):
         with self.lock:
             self.settings = clamp(new, self.settings)
-            self._write(self.settings_file, {**self.settings, "v": 2})
+            self._write(self.settings_file, {**self.settings, "v": 3})
             log.info(f"Scanner-instellingen: {self.settings}")
         return self.settings
 
     def reset_settings(self):
         with self.lock:
             self.settings = clamp({"mode": self.settings["mode"]})
-            self._write(self.settings_file, {**self.settings, "v": 2})
+            self._write(self.settings_file, {**self.settings, "v": 3})
         return self.settings
 
     def reset_bank(self):
@@ -526,6 +529,14 @@ class Scanner:
             add("ok", "Sleutel mag handelen maar geen geld opnemen")
         elif "trade:" not in scope:
             add("let op", "De rechten van je sleutel zijn niet af te lezen. Kijk zelf na: trade read_write, wallet none")
+        try:
+            money = self.api.balances()
+            other = ", ".join(f"{v:.8g} {k}" for k, v in sorted(money.items()) if k != "USDC")
+        except Exception as e:
+            log.warning(f"saldi opvragen: {e}")
+            other = ""
+        if other:
+            add("let op" if eq < 10 else "ok", f"Ook op je rekening: {other}. De scanner handelt enkel met USDC")
         start = self.settings["real_start"]
         if eq < 10:
             add("fout", f"Er staat maar ${eq:,.2f} USDC op je rekening. Zet eerst USDC op Deribit")

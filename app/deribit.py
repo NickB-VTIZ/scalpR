@@ -156,6 +156,11 @@ class Deribit:
             eq = a["total_equity_usd"]
         return eq, a.get("available_funds") or 0.0
 
+    def balances(self):
+        """Saldo per munt, enkel de munten waar iets op staat."""
+        r = self._call("private/get_account_summaries", {}, private=True)
+        return {x["currency"]: x["equity"] for x in r.get("summaries", []) if abs(x.get("equity") or 0) > 1e-9}
+
     def usdc_positions(self):
         r = self._call("private/get_positions", {"currency": "USDC", "kind": "future"}, private=True)
         return {x["instrument_name"]: x for x in r if x.get("size")}

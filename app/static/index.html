@@ -94,6 +94,7 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
 .row input[type=checkbox]{width:auto}
 .row{display:flex;gap:8px;flex-wrap:wrap;align-items:center}
 .row input{width:80px;background:var(--bg);border:1px solid var(--line);color:var(--txt);border-radius:6px;padding:6px}
+.novirt .virt{display:none!important}
 </style>
 </head>
 <body>
@@ -126,14 +127,14 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
       <div class="ksub" id="kEqBtc">equity</div>
       <div class="krow"><span>Trades vandaag</span><b id="kTr">–</b></div>
     </div>
-    <div class="card kb kpnl" title="Enkel echte trades: gerealiseerd + open positie. Virtuele trades tellen niet mee.">
+    <div class="card kb kpnl" title="Gerealiseerd + open positie">
       <div class="kh" style="display:flex;justify-content:space-between">Echte PnL <a href="#" id="bReset" title="PnL-teller op nul zetten" style="color:var(--acc);text-decoration:none;text-transform:none;letter-spacing:0">↺ reset</a></div>
       <div class="kcols">
         <div><div class="ksub">vandaag</div><div class="kbig" id="kPnl">–</div><div class="kdet" id="kPnlSub"></div></div>
         <div><div class="ksub">sinds reset</div><div class="kbig" id="kTot">–</div><div class="kdet" id="kSince"></div></div>
       </div>
     </div>
-    <div class="card kb" title="Wat alle strategieën samen virtueel zouden opleveren (geen echte orders)">
+    <div class="card kb virt" title="Wat alle strategieën samen virtueel zouden opleveren (geen echte orders)">
       <div class="kh">Virtueel</div>
       <div class="kbig" id="kVirt" style="opacity:.85">–</div>
       <div class="ksub">alle strategieën, sinds reset</div>
@@ -154,7 +155,7 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
   <section class="card side">
     <h2>Strategieën</h2>
     <div id="modes"></div>
-    <div class="warn" style="margin-top:6px">Per strategie: timeframe + modus. Uit = niets · Signaal = melden + virtuele positie · Handelen = ook echte orders (max. 1 echte positie tegelijk; eerste signaal wint). Een hogere timeframe (1u, 3u…) vangt langere trends. Posities sluiten enkel op stop, target of handmatig.</div>
+    <div class="warn" style="margin-top:6px">Per strategie: timeframe + modus. Uit = niets · Signaal = melden<span class="virt"> + virtuele positie</span> · Handelen = ook echte orders (max. 1 echte positie tegelijk; eerste signaal wint). Een hogere timeframe (1u, 3u…) vangt langere trends. Posities sluiten enkel op stop, target of handmatig.</div>
     <div class="row" style="margin-top:8px"><button id="bResetStrat" title="Alle strategie-parameters en timeframes terug naar standaard (modi blijven)">↺ Standaard strategieën</button><button id="bResetRisk" title="Risico-instellingen terug naar standaard">↺ Standaard risico</button></div>
     <details style="margin-top:6px"><summary>Parameters bewerken</summary>
       <select id="stratSel" class="sel"></select>
@@ -168,7 +169,7 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
   </section>
 
   <section class="card full">
-    <h2>Resultaat per strategie <span style="text-transform:none;letter-spacing:0">(sinds laatste PnL-reset · virtueel = wat elke strategie zou doen met je echte portfolio, zonder echte orders)</span></h2>
+    <h2>Resultaat per strategie <span style="text-transform:none;letter-spacing:0">(sinds laatste PnL-reset<span class="virt"> · virtueel = wat elke strategie zou doen met je echte portfolio, zonder echte orders</span>)</span></h2>
     <div class="tw"><table class="bttab" id="stats"></table></div>
   </section>
 
@@ -257,7 +258,7 @@ pre{margin:0;max-height:320px;overflow:auto;font-size:12px;line-height:1.5;color
 </main>
 <script src="/static/vendor/lightweight-charts.standalone.production.js"></script>
 <script>
-let CSRF = '', SETTINGS = null, LIMITS = {};
+let NOVIRT = false, CSRF = '', SETTINGS = null, LIMITS = {};
 const $ = id => document.getElementById(id);
 const usd = (v, d = 0) => v == null ? '–' : (v < 0 ? '−$' : '$') + Math.abs(Number(v)).toLocaleString('nl-BE', {minimumFractionDigits: d, maximumFractionDigits: d});
 const LABELS = {
@@ -331,6 +332,7 @@ function buildForm(el, obj, group) {
 async function loadStatus() {
   const j = await api('/api/status');
   CSRF = j.csrf; LIMITS = j.limits;
+  NOVIRT = !!j.hide_virtual; document.body.classList.toggle('novirt', NOVIRT);
   const s = j.status; ST = s; ST._at = Date.now(); CLOCK = j.server_time - Date.now();
   $('bStart').disabled = s.running; $('bStop').disabled = !s.running;
   if (!SETTINGS) {
@@ -425,7 +427,7 @@ function initChart() {
 
 function buildToggles(d) {
   const items = [...Object.keys(d.labels).map(id => [id, d.labels[id], d.colors[id]]), ['echt', 'Echte trades', '#fff'], ['volume', 'Volume', '#8b949e']];
-  $('ctoggles').innerHTML = items.map(([id, l, c]) => `<label class="${SHOW[id] ? '' : 'off'}" title="${id === 'echt' || id === 'volume' ? '' : 'Indicatoren, signalen en virtuele posities van deze strategie'}"><input type="checkbox" data-show="${id}" ${SHOW[id] ? 'checked' : ''}><span class="sw" style="background:${c}"></span>${l}</label>`).join('');
+  $('ctoggles').innerHTML = items.map(([id, l, c]) => `<label class="${SHOW[id] ? '' : 'off'}" title="${id === 'echt' || id === 'volume' ? '' : 'Indicatoren en signalen van deze strategie'}"><input type="checkbox" data-show="${id}" ${SHOW[id] ? 'checked' : ''}><span class="sw" style="background:${c}"></span>${l}</label>`).join('');
   document.querySelectorAll('[data-show]').forEach(i => i.onchange = () => { SHOW[i.dataset.show] = i.checked; i.parentElement.className = i.checked ? '' : 'off'; saveShow(); applyChart(false); });
 }
 
@@ -449,7 +451,7 @@ function applyChart(full) {
   // prijslijnen: echte positie + virtuele posities
   PLINES.forEach(l => CS.removePriceLine(l)); PLINES = [];
   for (const l of d.lines || []) {
-    if (l.strategy ? !SHOW[l.strategy] : !SHOW.echt) continue;
+    if (l.strategy ? !SHOW[l.strategy] || NOVIRT : !SHOW.echt) continue;
     PLINES.push(CS.createPriceLine({price: l.price, color: l.color, lineWidth: 1, lineStyle: l.dashed ? 2 : 0, axisLabelVisible: true, title: l.title}));
   }
 }
@@ -496,10 +498,10 @@ function renderStats(list) {
   const pct = v => v == null ? '–' : `<span class="${v >= 0 ? 'up' : 'dn'}">${v > 0 ? '+' : ''}${v}%</span>`;
   const money = v => `<span class="${v > 0 ? 'up' : v < 0 ? 'dn' : ''}">${v > 0 ? '+' : v < 0 ? '−' : ''}${usd(Math.abs(v), 2)}</span>`;
   const rows = [...list].sort((a, b) => ((b.virtueel || {}).pnl_pct || 0) - ((a.virtueel || {}).pnl_pct || 0));
-  $('stats').innerHTML = '<thead><tr><th>Strategie</th><th>Modus</th><th>Virt. trades</th><th>Virt. winrate</th><th>Virt. PnL %</th><th title="Virtuele positie die nu openstaat: zelfde grootte als een echte trade op je huidige equity">Open virtuele positie</th><th title="Echte positie op Deribit die door deze strategie geopend werd">Open echte positie</th><th>Echte trades</th><th>Echte PnL</th><th>Echte PnL %</th></tr></thead><tbody>' +
+  $('stats').innerHTML = '<thead><tr><th>Strategie</th><th>Modus</th><th class="virt">Virt. trades</th><th class="virt">Virt. winrate</th><th class="virt">Virt. PnL %</th><th class="virt" title="Virtuele positie die nu openstaat: zelfde grootte als een echte trade op je huidige equity">Open virtuele positie</th><th title="Echte positie op Deribit die door deze strategie geopend werd">Open echte positie</th><th>Echte trades</th><th>Echte PnL</th><th>Echte PnL %</th></tr></thead><tbody>' +
     rows.map(x => { const v = x.virtueel || {trades: 0}, e = x.echt || {trades: 0}, m = SETTINGS.modes[x.id], o = (ST.virtual || {})[x.id];
-      return `<tr><td>${x.label}</td><td><span class="tag m-${m}" style="border:1px solid">${m} · ${TFLAB[SETTINGS.tf[x.id]]}</span></td><td>${v.trades}</td><td>${v.trades ? v.winrate + '%' : '–'}</td><td>${v.trades ? pct(v.pnl_pct) : '–'}</td>` +
-      `<td title="${o ? `Virtuele ${o.side === 'buy' ? 'long' : 'short'} sinds ${new Date(o.sinds).toLocaleString('nl-BE')}\nEntry ${o.entry} · SL ${o.sl} · TP ${o.tp}\nGrootte $${o.size.toLocaleString('nl-BE')} (op basis van je equity van $${o.eq.toLocaleString('nl-BE')} bij instap)\nTimeframe ${o.tf_min >= 60 ? o.tf_min / 60 + 'u' : o.tf_min + 'm'}` : ''}">${o ? `<span class="${o.side === 'buy' ? 'up' : 'dn'}">${o.side === 'buy' ? 'LONG' : 'SHORT'}</span> @ ${(+o.entry).toLocaleString('nl-BE')} · ${money(o.pnl_usd)} <span class="${o.pnl_pct >= 0 ? 'up' : 'dn'}" title="van je equity bij instap">(${o.pnl_pct > 0 ? '+' : o.pnl_pct < 0 ? '−' : ''}${Math.abs(o.pnl_pct).toLocaleString('nl-BE')}%)</span>${o.r != null ? ` <span class="tag" title="winst/verlies uitgedrukt in het risico tot de stop">${o.r > 0 ? '+' : ''}${o.r}R</span>` : ''}` : '–'}</td><td>${(() => { const pd = ST.position_detail; if (!pd || pd.strategy !== x.id) return '–'; return `<b class="${pd.size_usd > 0 ? 'up' : 'dn'}">${pd.size_usd > 0 ? 'LONG' : 'SHORT'}</b> ${usd(Math.abs(pd.size_usd))} @ ${(+pd.entry).toLocaleString('nl-BE')} · ${money(pd.pnl_usd)}${pd.roe_pct != null ? ` <span class="tag">${pd.roe_pct > 0 ? '+' : ''}${pd.roe_pct}% ROE</span>` : ''}`; })()}</td><td>${e.trades}</td><td>${e.trades ? money(e.pnl_usd) : '–'}</td><td>${e.trades ? pct(e.pnl_pct) : '–'}</td></tr>`; }).join('') + '</tbody>';
+      return `<tr><td>${x.label}</td><td><span class="tag m-${m}" style="border:1px solid">${m} · ${TFLAB[SETTINGS.tf[x.id]]}</span></td><td class="virt">${v.trades}</td><td class="virt">${v.trades ? v.winrate + '%' : '–'}</td><td class="virt">${v.trades ? pct(v.pnl_pct) : '–'}</td>` +
+      `<td class="virt" title="${o ? `Virtuele ${o.side === 'buy' ? 'long' : 'short'} sinds ${new Date(o.sinds).toLocaleString('nl-BE')}\nEntry ${o.entry} · SL ${o.sl} · TP ${o.tp}\nGrootte $${o.size.toLocaleString('nl-BE')} (op basis van je equity van $${o.eq.toLocaleString('nl-BE')} bij instap)\nTimeframe ${o.tf_min >= 60 ? o.tf_min / 60 + 'u' : o.tf_min + 'm'}` : ''}">${o ? `<span class="${o.side === 'buy' ? 'up' : 'dn'}">${o.side === 'buy' ? 'LONG' : 'SHORT'}</span> @ ${(+o.entry).toLocaleString('nl-BE')} · ${money(o.pnl_usd)} <span class="${o.pnl_pct >= 0 ? 'up' : 'dn'}" title="van je equity bij instap">(${o.pnl_pct > 0 ? '+' : o.pnl_pct < 0 ? '−' : ''}${Math.abs(o.pnl_pct).toLocaleString('nl-BE')}%)</span>${o.r != null ? ` <span class="tag" title="winst/verlies uitgedrukt in het risico tot de stop">${o.r > 0 ? '+' : ''}${o.r}R</span>` : ''}` : '–'}</td><td>${(() => { const pd = ST.position_detail; if (!pd || pd.strategy !== x.id) return '–'; return `<b class="${pd.size_usd > 0 ? 'up' : 'dn'}">${pd.size_usd > 0 ? 'LONG' : 'SHORT'}</b> ${usd(Math.abs(pd.size_usd))} @ ${(+pd.entry).toLocaleString('nl-BE')} · ${money(pd.pnl_usd)}${pd.roe_pct != null ? ` <span class="tag">${pd.roe_pct > 0 ? '+' : ''}${pd.roe_pct}% ROE</span>` : ''}`; })()}</td><td>${e.trades}</td><td>${e.trades ? money(e.pnl_usd) : '–'}</td><td>${e.trades ? pct(e.pnl_pct) : '–'}</td></tr>`; }).join('') + '</tbody>';
 }
 
 // ---------- signaal-flash, titel, favicon ----------
@@ -566,7 +568,7 @@ function updateTitle() {
   const price = ST.price ? Math.round(ST.price).toLocaleString('nl-BE') : '–';
   const pnl = ST.pnl_today_usd != null ? `${ST.pnl_today_usd >= 0 ? '+' : '−'}$${Math.abs(ST.pnl_today_usd).toFixed(0)}` : '';
   const pos = ST.position_usd ? (ST.position_usd > 0 ? ' · LONG' : ' · SHORT') : '';
-  const nOpen = Object.keys(ST.virtual || {}).length;
+  const nOpen = NOVIRT ? 0 : Object.keys(ST.virtual || {}).length;
   document.title = `${ST.running ? '●' : '⏸'} ${price} · ${pnl}${pos}${nOpen ? ` · ${nOpen} virt.` : ''} | scalpR`;
 }
 setInterval(updateTitle, 1000);

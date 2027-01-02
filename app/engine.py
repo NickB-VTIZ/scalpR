@@ -55,8 +55,9 @@ def state_dir(data, mode):
             json.dump({**old, "modes": modes}, f, indent=2)
     if not os.path.exists(scan):
         with open(scan, "w") as f:
-            json.dump({**read(os.path.join(data, "scanner_settings.json")), "v": 2, "mode": "signaal", "virtual": False,
-                       "real_start": 300}, f)
+            old = read(os.path.join(data, "scanner_settings.json"))
+            json.dump({**old, "v": 3, "mode": "signaal", "virtual": False, "autostart": False, "real_start": 300,
+                       "max_positions": max(4, int(old.get("max_positions", 4)))}, f)
     return live
 
 

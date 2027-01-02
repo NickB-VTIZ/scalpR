@@ -1,5 +1,12 @@
 # Changelog
 
+## 5.3.0
+
+- **Automatisch starten** staat uit en is nu een instelling in de app. Na een update of herstart gebeurt er niets tot je zelf op Start klikt (scanner en BTC-strategieën).
+- **Koppeling controleren** (live): leest je Deribit-rekening, saldi, rechten, hefboom en orderboeken, zonder orders te plaatsen.
+- Alles van het virtuele portfolio is verborgen, ook op de pagina met BTC-strategieën en bij de instellingen.
+- Live begint met maximaal 4 posities tegelijk.
+
 ## 5.2.0
 
 - `compose.hostinger.yml`: scalpR op een VPS met Traefik (Hostinger Docker Manager), met updates vanuit de app.

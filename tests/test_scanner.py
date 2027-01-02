@@ -49,6 +49,7 @@ class Api:
     acc_lev, scope = 50, "trade:read_write wallet:none account:read"
     def margins(self, n, amt, px): return {"buy": amt * px / self.acc_lev, "sell": amt * px / self.acc_lev}
     def order_state(self, oid): return self.last_order
+    def balances(self): return {"USDC": self.eq, "BTC": .002}
     def usdc_account(self): return self.eq, self.eq
     def usdc_positions(self): return {k: {"instrument_name": k, "size": v, "size_currency": v, "mark_price": self.last(), "floating_profit_loss": 1.0}
                                       for k, v in self.pos.items() if v}
@@ -433,7 +434,7 @@ def test_live_has_its_own_data_and_first_start_is_manual(monkeypatch, tmp_path):
     live = E.state_dir(d, "live")
     btc, sca = json.load(open(live + "/settings.json")), json.load(open(live + "/scanner_settings.json"))
     assert "handelen" not in btc["modes"].values() and btc["modes"]["rsi2"] == "uit" and btc["risk"]["risk_pct"] == 3
-    assert sca["mode"] == "signaal" and sca["max_positions"] == 4 and sca["virtual"] is False and sca["real_start"] == 300
+    assert sca["autostart"] is False and sca["mode"] == "signaal" and sca["max_positions"] == 4 and sca["virtual"] is False and sca["real_start"] == 300
     assert not os.path.exists(live + "/state.json")
     json.dump({"mode": "handelen"}, open(live + "/scanner_settings.json", "w")); E.state_dir(d, "live")
     assert json.load(open(live + "/scanner_settings.json"))["mode"] == "handelen"            # daarna niet meer overschrijven
@@ -441,6 +442,7 @@ def test_live_has_its_own_data_and_first_start_is_manual(monkeypatch, tmp_path):
     srv = T.server; cl, csrf = T.login(); h = {"X-CSRF": csrf}; srv.set_halt(False)
     monkeypatch.setattr(srv, "MODE", "live"); monkeypatch.setattr(srv, "LIVE_FILE", d + "/gestart")
     monkeypatch.setattr(srv.engine, "start", lambda: None)
+    srv.scanner.update_settings({"autostart": True})
     assert srv.autostart() is False and srv.scanner.settings["mode"] == "signaal"
     monkeypatch.setattr(srv.scanner, "preflight", lambda: [{"level": "fout", "text": "geen USDC"}])
     r = cl.post("/api/scanner/settings", json={"mode": "handelen"}, headers=h)
@@ -448,7 +450,18 @@ def test_live_has_its_own_data_and_first_start_is_manual(monkeypatch, tmp_path):
     monkeypatch.setattr(srv.scanner, "preflight", lambda: [{"level": "ok", "text": ""}])
     assert cl.post("/api/scanner/settings", json={"mode": "handelen"}, headers=h).status_code == 200
     assert srv.autostart() is True
+    srv.scanner.update_settings({"autostart": False})                       # uitgezet: ook na een geslaagde start niet vanzelf
+    assert srv.autostart() is False and srv.scanner.settings["mode"] == "signaal"
+    srv.scanner.update_settings({"autostart": True})
     srv.scanner.update_settings({"mode": "signaal"})
+
+
+def test_upgrade_hides_virtual_and_stops_autostart():
+    sc, a = make(); sc._write(sc.settings_file, {"v": 2, "mode": "handelen", "max_positions": 1, "virtual": True})
+    new = S.Scanner(Eng(), sc.dir, "testnet", api=a, market=a)
+    assert new.settings["virtual"] is False and new.settings["autostart"] is False
+    new.update_settings({"virtual": True})
+    assert S.Scanner(Eng(), sc.dir, "testnet", api=a, market=a).settings["virtual"] is True   # eenmalig
 
 
 def test_three_losses_flag_ignore_and_keep():

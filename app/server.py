@@ -118,7 +118,7 @@ def logout():
 def status():
     engine.st["offers"] = engine.offers_view()
     engine.st["taken_offers"] = engine.state.get("taken_offers", [])[-50:]
-    return jsonify(status=engine.st, settings=engine.settings, csrf=session["csrf"],
+    return jsonify(hide_virtual=not scanner.settings["virtual"], status=engine.st, settings=engine.settings, csrf=session["csrf"],
                    strategies=strategies.describe(), timeframes=list(backtest.RESOLUTIONS),
                    stats=strategy_stats(engine.state.get("baseline_usd")),
                    server_time=int(time.time() * 1000),
@@ -173,6 +173,10 @@ def autostart():
     if halted():
         scanner.update_settings({"mode": "signaal"})
         log.warning("Niet automatisch gestart: de NOODSTOP is gebruikt. Start zelf opnieuw.")
+        return False
+    if not scanner.settings["autostart"]:
+        scanner.update_settings({"mode": "signaal"})
+        log.info("Automatisch starten staat uit: wacht op een klik op Start")
         return False
     engine.start()
     if MODE == "live" and not os.path.exists(LIVE_FILE):
