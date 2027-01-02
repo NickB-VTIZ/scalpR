@@ -55,7 +55,7 @@ class Deribit:
         if private:
             self._auth()
             headers["Authorization"] = f"Bearer {self._token}"
-        last, attempt, waited = None, 0, 0.0
+        last, attempt, waited, renewed = None, 0, 0.0, False
         if method in ("private/buy", "private/sell"):
             retries = 1   # na een time-out kan de order wél aangekomen zijn: herhalen = dubbele positie
         while True:
@@ -79,6 +79,19 @@ class Deribit:
                     time.sleep(pause)
                     waited += pause
                     continue
+                # Toegang vervallen: sleutel op Deribit gewijzigd of token verlopen. Eén keer opnieuw aanmelden.
+                # Veilig bij orders: Deribit heeft dit verzoek geweigerd, er is dus niets uitgevoerd.
+                if private and code in (13004, 13009) and not renewed:
+                    renewed, self._token = True, None
+                    self._auth()
+                    headers["Authorization"] = f"Bearer {self._token}"
+                    continue
+                if method == "public/auth" and code == 13004:
+                    raise DeribitError("Deribit weigert je API-sleutel. Controleer DERIBIT_CLIENT_ID en DERIBIT_CLIENT_SECRET "
+                                       "in .env (een testnetsleutel werkt niet op de echte Deribit, en omgekeerd)")
+                if private and code in (13004, 13021):
+                    raise DeribitError(f"Je API-sleutel heeft niet de juiste rechten voor {method.split('/')[-1]}. "
+                                       "Nodig: account read, trade read_write")
                 raise DeribitError(f"{method}: {data['error']}")
             return data["result"]
 

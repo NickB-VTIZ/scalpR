@@ -1,5 +1,10 @@
 # Changelog
 
+## 5.3.1
+
+- Fix: wijzig je de rechten van je API-sleutel op Deribit, dan meldt scalpR zich vanzelf opnieuw aan. Voorheen bleef hij "invalid_credentials" geven tot een herstart.
+- Duidelijke melding als de sleutel geweigerd wordt of rechten mist.
+
 ## 5.3.0
 
 - **Automatisch starten** staat uit en is nu een instelling in de app. Na een update of herstart gebeurt er niets tot je zelf op Start klikt (scanner en BTC-strategieën).

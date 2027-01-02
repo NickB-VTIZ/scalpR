@@ -504,6 +504,32 @@ def test_orders_are_not_retried_after_network_error(monkeypatch):
     assert len(n) == 1
 
 
+def test_reauthenticates_once_when_key_was_changed():
+    def client(valid):
+        api, calls = deribit.Deribit("a", "b"), []
+        class R:
+            def __init__(self, d): self.d = d
+            def json(self): return self.d
+        bad = {"error": {"code": 13004, "message": "invalid_credentials"}}
+        def get(url, params=None, headers=None, timeout=None):
+            m = url.split("/v2/")[1] if "/v2/" in url else url; calls.append(m)
+            if m.endswith("auth"):
+                return R({"result": {"access_token": f"t{len(calls)}", "expires_in": 9999, "scope": "x"}} if valid != "none" else bad)
+            ok = headers["Authorization"] != "Bearer oud" and valid == "yes"
+            return R({"result": {"equity": 300, "available_funds": 300}} if ok else bad)
+        api.session = type("X", (), {"get": staticmethod(get)})()
+        api._token, api._token_exp = "oud", time.time() + 9999
+        return api, calls
+    api, calls = client("yes")
+    assert api.usdc_account() == (300, 300) and len(calls) == 3
+    api, calls = client("rights")                                # nieuw token, nog steeds geweigerd: niet blijven proberen
+    with pytest.raises(deribit.DeribitError, match="rechten"):
+        api.usdc_account()
+    assert len(calls) == 3
+    with pytest.raises(deribit.DeribitError, match="weigert je API-sleutel"):
+        client("none")[0].usdc_account()
+
+
 def test_portfolio_backtest_rules():
     data = {f"M{k}": walk(4000, k) for k in range(6)}
     levs = {k: 25 for k in data}
