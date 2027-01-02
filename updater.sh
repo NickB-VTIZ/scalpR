@@ -35,9 +35,9 @@ update() {
   git fetch -q --tags --force origin && git rev-parse -q --verify "refs/tags/v$v" > /dev/null || { status fout "$v" "versie niet gevonden op GitHub"; return; }
   status bezig "$v" "image ophalen"
   pulled=1; APP_VERSION=$v docker compose pull app || pulled=0
-  git checkout -q --detach "v$v" || { status fout "$v" "lokale wijzigingen in de map op de NAS, niets veranderd"; return; }
+  git checkout -q --detach "v$v" || { status fout "$v" "lokale wijzigingen in de map van scalpR, niets veranderd"; return; }
   if [ $pulled = 0 ]; then
-    status bezig "$v" "image bouwen op de NAS, dit duurt enkele minuten"
+    status bezig "$v" "image zelf bouwen, dit duurt enkele minuten"
     APP_VERSION=$v docker compose build app || { git checkout -q --detach "$ref"; status fout "$v" "image ophalen en bouwen mislukt, niets veranderd"; return; }
   fi
   status bezig "$v" "herstarten"

@@ -1,5 +1,9 @@
 # Changelog
 
+## 5.1.0
+
+- scalpR kan verhuizen naar een eigen server (VPS): `server-start.sh` controleert of Deribit bereikbaar is, sluit de poort af voor het internet en start een eigen Cloudflare-tunnel. Stappen in de README. Op de NAS verandert er niets.
+
 ## 5.0.0
 
 - Klaar voor echt geld (`MODE=live`). Live heeft een eigen map (`data/live`): testnetposities en -resultaten komen er niet in terecht, je instellingen gaan wel mee.

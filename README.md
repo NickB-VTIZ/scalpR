@@ -106,6 +106,23 @@ voor deze app geen DB-backup; kopieer `./data` als je de historiek wilt bewaren.
 ## Licenties
 De grafiek gebruikt [TradingView Lightweight Charts™](https://github.com/tradingview/lightweight-charts) (Apache 2.0), meegeleverd in `app/static/vendor/`.
 
+## Verhuizen naar een eigen server (VPS)
+
+Nodig: een VPS met Docker, liefst in de EU, en een nieuwe Cloudflare-tunnel (Zero Trust, Networks, Tunnels) met
+public hostname `scalpr.…` naar `http://app:8088`. **Laat nooit twee kopieën met dezelfde Deribit-sleutel draaien.**
+
+Op de NAS, als root (`sudo -i`):
+```bash
+cd /volume1/docker/scalpR && docker compose down
+tar czf - -C /volume1/docker scalpR | ssh root@SERVER-IP 'tar xzf - -C /opt'
+mv .env .env.verhuisd        # zo kan de NAS-versie niet per ongeluk opnieuw starten
+```
+Op de server:
+```bash
+cd /opt/scalpR && sudo sh server-start.sh
+```
+Open posities houden intussen hun stop en target op Deribit. Terug naar de NAS: omgekeerd, en `.env.verhuisd` weer `.env` noemen.
+
 ## Live gaan (echt geld)
 
 1. Maak op www.deribit.com een API-sleutel met `account: read`, `trade: read_write`, `wallet: none`. Testnetsleutels werken hier niet.

@@ -14,7 +14,7 @@ services:
     volumes:
       - ./data:/data
     ports:
-      - "${APP_PORT:-3020}:8088"
+      - "${APP_BIND:-0.0.0.0}:${APP_PORT:-3020}:8088"   # op een publieke server: APP_BIND=127.0.0.1
     logging:
       driver: json-file
       options: { max-size: "10m", max-file: "3" }
@@ -29,6 +29,19 @@ services:
     volumes:
       - /var/run/docker.sock:/var/run/docker.sock
       - ${SCALPR_DIR:-/volume1/docker/scalpR}:${SCALPR_DIR:-/volume1/docker/scalpR}
+    logging:
+      driver: json-file
+      options: { max-size: "1m", max-file: "2" }
+
+  # Eigen Cloudflare-tunnel, enkel actief met COMPOSE_PROFILES=tunnel in .env (gebruikt op een losse server).
+  tunnel:
+    image: cloudflare/cloudflared:latest
+    container_name: scalpr-tunnel
+    profiles: ["tunnel"]
+    restart: unless-stopped
+    command: tunnel --no-autoupdate run
+    environment:
+      TUNNEL_TOKEN: ${TUNNEL_TOKEN:-}
     logging:
       driver: json-file
       options: { max-size: "1m", max-file: "2" }
