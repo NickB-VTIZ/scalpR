@@ -46,6 +46,8 @@ class Api:
     def order_book(self, n, depth=20):
         p, a = self.last(), self.depth
         return {"asks": [[p, a]] if a else [], "bids": [[p - .01, a]] if a else [], "mark_price": p}
+    acc_lev, scope = 50, "trade:read_write wallet:none account:read"
+    def margins(self, n, amt, px): return {"buy": amt * px / self.acc_lev, "sell": amt * px / self.acc_lev}
     def order_state(self, oid): return self.last_order
     def usdc_account(self): return self.eq, self.eq
     def usdc_positions(self): return {k: {"instrument_name": k, "size": v, "size_currency": v, "mark_price": self.last(), "floating_profit_loss": 1.0}
@@ -386,6 +388,67 @@ def test_trades_older_than_24h_use_historical(monkeypatch):
     api, seen = deribit.Deribit("a", "b"), []
     monkeypatch.setattr(api, "_call", lambda m, q, private: seen.append(q["historical"]) or {"trades": [{"trade_id": "1"}]})
     assert len(api.user_trades(NAME, time.time() * 1000 - 3e8)) == 1 and seen == ["false", "true"]
+
+
+def test_account_leverage_lower_than_market():
+    sc, a = make(mode="live", max_position_usd=50000, max_positions=1); a.acc_lev = 5; sc.scan()
+    assert sc.positions[NAME]["lev"] <= 4.01                            # 80% van wat Deribit dit account geeft
+    sc, a = make(mode="live"); a.margins = lambda *x: 1 / 0; sc.scan()
+    assert NAME in sc.positions                                          # marge niet opvraagbaar: Deribit beslist zelf
+
+
+def test_live_capital_and_virtual_off():
+    sc, a = make(mode="live", virtual=False, real_start=300, max_position_usd=50000); a.eq = 5000.0; sc.scan()
+    p = sc.positions[NAME]
+    assert list(sc.positions) == [NAME] and p["eq"] == 300 and p["usd"] <= 300 * 20
+    sc.trades.append({"real": True, "pnl": -100}); assert sc.capital(5000) == 200 and sc.capital(150) == 150
+
+
+def test_live_needs_tight_exit_book():
+    sc, a = make(mode="live"); base = a.order_book
+    a.order_book = lambda n, depth=20: {**base(n), "bids": [[a.last() - .01, 1.0], [a.last() * .995, 1e6]]}
+    sc.scan()
+    assert sc.positions[NAME]["amount"] == 1.0                           # enkel wat vlak bij de prijs weer weg kan
+
+
+def test_preflight():
+    sc, a = make(mode="live", real_start=300)
+    lv = lambda: {c["level"] for c in sc.preflight()}
+    assert "fout" not in lv() and not a.calls and not a.orders
+    a.scope = "trade:read_write wallet:read_write"; assert "fout" in lv()
+    a.scope = "trade:read"; assert "fout" in lv()
+    a.scope = ""; assert "fout" not in lv()
+    a.eq = 0.0; assert "fout" in lv()
+    a.usdc_account = lambda: 1 / 0; assert [c["level"] for c in sc.preflight()] == ["fout"]
+
+
+def test_live_has_its_own_data_and_first_start_is_manual(monkeypatch, tmp_path):
+    import json
+    import engine as E
+    d = str(tmp_path)
+    json.dump({"modes": {"trend_pullback": "handelen", "rsi2": "uit"}, "risk": {"risk_pct": 3}}, open(d + "/settings.json", "w"))
+    json.dump({"mode": "handelen", "max_positions": 4, "v": 2}, open(d + "/scanner_settings.json", "w"))
+    json.dump({"open_trade": {"x": 1}}, open(d + "/state.json", "w"))
+    assert E.state_dir(d, "testnet") == d
+    live = E.state_dir(d, "live")
+    btc, sca = json.load(open(live + "/settings.json")), json.load(open(live + "/scanner_settings.json"))
+    assert "handelen" not in btc["modes"].values() and btc["modes"]["rsi2"] == "uit" and btc["risk"]["risk_pct"] == 3
+    assert sca["mode"] == "signaal" and sca["max_positions"] == 4 and sca["virtual"] is False and sca["real_start"] == 300
+    assert not os.path.exists(live + "/state.json")
+    json.dump({"mode": "handelen"}, open(live + "/scanner_settings.json", "w")); E.state_dir(d, "live")
+    assert json.load(open(live + "/scanner_settings.json"))["mode"] == "handelen"            # daarna niet meer overschrijven
+
+    srv = T.server; cl, csrf = T.login(); h = {"X-CSRF": csrf}; srv.set_halt(False)
+    monkeypatch.setattr(srv, "MODE", "live"); monkeypatch.setattr(srv, "LIVE_FILE", d + "/gestart")
+    monkeypatch.setattr(srv.engine, "start", lambda: None)
+    assert srv.autostart() is False and srv.scanner.settings["mode"] == "signaal"
+    monkeypatch.setattr(srv.scanner, "preflight", lambda: [{"level": "fout", "text": "geen USDC"}])
+    r = cl.post("/api/scanner/settings", json={"mode": "handelen"}, headers=h)
+    assert r.status_code == 409 and "geen USDC" in r.get_json()["error"] and srv.scanner.settings["mode"] == "signaal"
+    monkeypatch.setattr(srv.scanner, "preflight", lambda: [{"level": "ok", "text": ""}])
+    assert cl.post("/api/scanner/settings", json={"mode": "handelen"}, headers=h).status_code == 200
+    assert srv.autostart() is True
+    srv.scanner.update_settings({"mode": "signaal"})
 
 
 def test_three_losses_flag_ignore_and_keep():

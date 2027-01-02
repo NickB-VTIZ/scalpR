@@ -30,13 +30,43 @@ from strategy import Params, indicators
 INSTRUMENT = "BTC-PERPETUAL"
 DATA = os.getenv("DATA_DIR", "/data")
 os.makedirs(DATA, exist_ok=True)
-SETTINGS_FILE = os.path.join(DATA, "settings.json")
-STATE_FILE = os.path.join(DATA, "state.json")
-TRADES_FILE = os.path.join(DATA, "trades.csv")
-VIRTUAL_FILE = os.path.join(DATA, "virtual.csv")
-SIGNALS_FILE = os.path.join(DATA, "signals.csv")
-
 MODE = os.getenv("MODE", "dry").lower()
+
+
+def state_dir(data, mode):
+    """Echt geld krijgt een eigen map: testnetposities en -resultaten mogen nooit in live terechtkomen.
+    Bij de eerste keer live gaan de instellingen mee, maar staat alles wat orders plaatst uit."""
+    if mode != "live":
+        return data
+    live = os.path.join(data, "live")
+    os.makedirs(live, exist_ok=True)
+
+    def read(path):
+        try:
+            with open(path) as f:
+                return json.load(f)
+        except (OSError, ValueError):
+            return {}
+    btc, scan = os.path.join(live, "settings.json"), os.path.join(live, "scanner_settings.json")
+    if not os.path.exists(btc):
+        old = read(os.path.join(data, "settings.json"))
+        modes = {k: ("uit" if old.get("modes", {}).get(k) == "uit" else "signaal") for k in strategies.STRATEGIES}
+        with open(btc, "w") as f:
+            json.dump({**old, "modes": modes}, f, indent=2)
+    if not os.path.exists(scan):
+        with open(scan, "w") as f:
+            json.dump({**read(os.path.join(data, "scanner_settings.json")), "v": 2, "mode": "signaal", "virtual": False,
+                       "real_start": 300}, f)
+    return live
+
+
+STATE_DIR = state_dir(DATA, MODE)
+SETTINGS_FILE = os.path.join(STATE_DIR, "settings.json")
+STATE_FILE = os.path.join(STATE_DIR, "state.json")
+TRADES_FILE = os.path.join(STATE_DIR, "trades.csv")
+VIRTUAL_FILE = os.path.join(STATE_DIR, "virtual.csv")
+SIGNALS_FILE = os.path.join(STATE_DIR, "signals.csv")
+
 DEFAULT_RISK_PCT = 4.0
 # Plafond uit .env; nooit lager dan het standaardrisico (oude .env-templates hadden 2%).
 HARD_MAX_RISK = max(float(os.getenv("HARD_MAX_RISK_PCT", "10")), DEFAULT_RISK_PCT)
@@ -919,7 +949,7 @@ class Engine:
         with self.lock:
             if not candles:
                 return {}
-            d = chartdata.build(candles, self.settings, DATA, TF_MIN[res] * 60)
+            d = chartdata.build(candles, self.settings, STATE_DIR, TF_MIN[res] * 60)
             d["tf"] = res
             lines = []
             if self.st["position_usd"] and self.st["sl"]:

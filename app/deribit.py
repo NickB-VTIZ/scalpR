@@ -30,6 +30,7 @@ class Deribit:
         self.timeout = timeout
         self.session = requests.Session()
         self._token = None
+        self.scope = ""
         self._token_exp = 0
 
     # ---------- intern ----------
@@ -44,6 +45,7 @@ class Deribit:
             "client_secret": self.client_secret,
         }, private=False)
         self._token = res["access_token"]
+        self.scope = res.get("scope") or ""
         self._token_exp = time.time() + res["expires_in"]
 
     def _call(self, method, params=None, private=False, retries=3):
@@ -170,6 +172,11 @@ class Deribit:
 
     def order_book(self, instrument, depth=20):
         return self._call("public/get_order_book", {"instrument_name": instrument, "depth": depth})
+
+    def margins(self, instrument, amount, price):
+        """Marge die Deribit voor JOUW account vraagt (particulieren krijgen op sommige markten minder hefboom)."""
+        return self._call("private/get_margins", {"instrument_name": instrument, "amount": amount, "price": price},
+                          private=True)
 
     def order_state(self, order_id):
         return self._call("private/get_order_state", {"order_id": order_id}, private=True)

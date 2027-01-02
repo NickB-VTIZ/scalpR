@@ -106,6 +106,15 @@ voor deze app geen DB-backup; kopieer `./data` als je de historiek wilt bewaren.
 ## Licenties
 De grafiek gebruikt [TradingView Lightweight Charts™](https://github.com/tradingview/lightweight-charts) (Apache 2.0), meegeleverd in `app/static/vendor/`.
 
+## Live gaan (echt geld)
+
+1. Maak op www.deribit.com een API-sleutel met `account: read`, `trade: read_write`, `wallet: none`. Testnetsleutels werken hier niet.
+2. Zet USDC op je Deribit-rekening.
+3. Pas `.env` aan: `MODE=live`, `CONFIRM_LIVE=JA_IK_BEGRIJP_HET_RISICO`, `DERIBIT_CLIENT_ID` en `DERIBIT_CLIENT_SECRET`.
+4. `sudo docker compose up -d`, open de app en klik op **Start handelen** voor de live-check.
+
+Terug naar testnet: `MODE=testnet` met je testnetsleutels. Beide modi houden hun eigen gegevens.
+
 ## Terminal (startpagina)
 
 Scant bij elke gesloten 5m-candle alle liquide USDC-perpetuals van Deribit: een slot buiten het bereik van de vorige 2 uur, met minstens 2x het gemiddelde volume, geeft een signaal.

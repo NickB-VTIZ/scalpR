@@ -17,7 +17,7 @@ import optimize
 import scanner as scanner_mod
 import updates
 import engine as engine_mod
-from engine import LOG_BUFFER, MODE, TICK_SECONDS, Engine, read_signals, read_trades, setup_logging, strategy_stats
+from engine import LOG_BUFFER, MODE, STATE_DIR, TICK_SECONDS, Engine, read_signals, read_trades, setup_logging, strategy_stats
 
 setup_logging()
 log = logging.getLogger("server")
@@ -48,7 +48,7 @@ class SessionInterface(SecureCookieSessionInterface):
 app.session_interface = SessionInterface()
 
 engine = Engine()
-scanner = scanner_mod.Scanner(engine, os.getenv("DATA_DIR", "/data"), MODE)
+scanner = scanner_mod.Scanner(engine, STATE_DIR, MODE)
 backtest_state = {"running": False, "result": None, "error": None}
 fails = {}
 
@@ -158,6 +158,9 @@ def set_halt(on):
         os.remove(HALT_FILE)
 
 
+LIVE_FILE = os.path.join(STATE_DIR, "gestart")     # bestaat zodra je live zelf één keer gestart hebt
+
+
 def autostart():
     """Na een update of herstart meteen verder handelen, behalve als de NOODSTOP als laatste gebruikt werd."""
     if halted():
@@ -165,6 +168,10 @@ def autostart():
         log.warning("Niet automatisch gestart: de NOODSTOP is gebruikt. Start zelf opnieuw.")
         return False
     engine.start()
+    if MODE == "live" and not os.path.exists(LIVE_FILE):
+        scanner.update_settings({"mode": "signaal"})
+        log.warning("Live: wacht op je eerste klik op Start. Daarna hervat scalpR zelf na een herstart.")
+        return False
     scanner.update_settings({"mode": "handelen"})
     log.info("Handelen automatisch gestart")
     return True
@@ -478,7 +485,8 @@ def scanner_page():
 @app.get("/api/scanner")
 @auth
 def scanner_view():
-    return jsonify({**scanner.view(), "csrf": session["csrf"], "btc_running": engine.st["running"], "halted": halted()})
+    return jsonify({**scanner.view(), "csrf": session["csrf"], "btc_running": engine.st["running"], "halted": halted(),
+                    "first_live": MODE == "live" and not os.path.exists(LIVE_FILE)})
 
 
 @app.get("/api/scanner/chart")
@@ -495,8 +503,19 @@ def scanner_chart():
 def scanner_settings():
     b = request.get_json(force=True)
     if b.get("mode") == "handelen":
+        if MODE == "live":
+            bad = [c["text"] for c in scanner.preflight() if c["level"] == "fout"]
+            if bad:
+                return jsonify(error="Niet gestart. " + "; ".join(bad)), 409
+            open(LIVE_FILE, "w").close()
         set_halt(False)
     return jsonify(scanner.reset_settings() if b.get("reset") else scanner.update_settings(b))
+
+
+@app.get("/api/scanner/preflight")
+@auth
+def scanner_preflight():
+    return jsonify(checks=scanner.preflight() if MODE in ("testnet", "live") else [])
 
 
 @app.post("/api/scanner/close")

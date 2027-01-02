@@ -83,8 +83,13 @@ details.card>summary{cursor:pointer;font-weight:600}details.card[open]>summary{m
 <main>
   <div class="err" id="err"></div>
 
-  <section class="c6"><button class="pf" data-pf="real" style="--pc:#1f6feb" id="pfReal"></button></section>
-  <section class="c6"><button class="pf" data-pf="virt" style="--pc:#f7931a" id="pfVirt"></button></section>
+  <section class="card c12" id="liveCard" style="display:none;border-color:var(--dn)">
+    <h2>Live-check, echt geld</h2><div id="liveList"></div>
+    <div class="row" style="margin-top:12px"><button class="panic" id="bLiveGo">Start met echt geld</button><button id="bLiveRe">Opnieuw controleren</button><button id="bLiveNo">Sluiten</button></div>
+  </section>
+
+  <section class="c6" id="secReal"><button class="pf" data-pf="real" style="--pc:#1f6feb" id="pfReal"></button></section>
+  <section class="c6" id="secVirt"><button class="pf" data-pf="virt" style="--pc:#f7931a" id="pfVirt"></button></section>
 
   <section class="card c12" id="flagCard" style="display:none;border-color:var(--acc)">
     <div class="row" style="justify-content:space-between;margin-bottom:6px"><h2 style="margin:0" id="flagT"></h2><button data-mk="ignore" id="flagAll" style="padding:4px 10px">Alles negeren</button></div>
@@ -167,12 +172,12 @@ async function api(p, body) {
   const j = await r.json(); if (!r.ok) throw new Error(j.error || r.status); return j;
 }
 const F = [['risk_pct', 'Risico per trade (%)', 'Verlies van je rekening als de stop geraakt wordt'], ['max_leverage', 'Max. hefboom (x)', 'Totaal, gelijk verdeeld over de plekken'],
-  ['max_position_usd', 'Max. positie ($)', ''], ['max_positions', 'Max. echte posities tegelijk', ''], ['virt_positions', 'Max. virtuele posities tegelijk', 'Eén vastzittende trade houdt de rest zo niet tegen'], ['virt_start', 'Startbedrag virtueel ($)', 'Geldt bij Virtueel opnieuw beginnen'], ['max_trades_day', 'Max. trades per dag', ''], ['daily_loss_pct', 'Dagelijkse verliesgrens (%)', '0 = geen grens. Anders geen nieuwe trades meer tot 00:00 UTC'],
+  ['max_position_usd', 'Max. positie ($)', ''], ['max_positions', 'Max. echte posities tegelijk', ''], ['virt_positions', 'Max. virtuele posities tegelijk', 'Eén vastzittende trade houdt de rest zo niet tegen'], ['real_start', 'Startkapitaal echt/testnet ($)', '0 = hele USDC-rekening. Anders rekent scalpR met dit bedrag plus zijn eigen resultaat'], ['virt_start', 'Startbedrag virtueel ($)', 'Geldt bij Virtueel opnieuw beginnen'], ['max_trades_day', 'Max. trades per dag', ''], ['daily_loss_pct', 'Dagelijkse verliesgrens (%)', '0 = geen grens. Anders geen nieuwe trades meer tot 00:00 UTC'],
   ['lookback', 'Bereik (candles van 5m)', '24 = 2 uur'], ['vol_mult', 'Volume minstens (x gemiddelde)', ''], ['sl_atr', 'Stop (x ATR)', ''], ['min_stop_pct', 'Stop minstens (%)', 'Dichter bij is vooral betalen voor kosten'],
   ['tp_r', 'Target (x stopafstand)', ''], ['min_volume_musd', 'Min. dagvolume (miljoen $)', ''], ['max_spread_pct', 'Max. spread (%)', ''], ['cooldown_min', 'Wachttijd per markt (min)', 'Na een gesloten trade']];
 function buildForm() {
   $('form').innerHTML = F.map(([k, l, h]) => `<div class="f"><label for="f_${k}">${l}</label><input id="f_${k}" data-k="${k}" type="number" step="any" min="${D.limits[k][0]}" max="${D.limits[k][1]}" value="${D.settings[k]}"><div class="sub">${h}${h ? ' · ' : ''}max. ${nf(D.limits[k][1], 0)}</div></div>`).join('');
-  $('grp').innerHTML = '<span>Scannen:</span>' + Object.entries(D.groups).map(([g, l]) => `<label class="row" style="gap:6px"><input type="checkbox" data-g="${g}" ${D.settings.groups[g] ? 'checked' : ''}>${l}</label>`).join('');
+  $('grp').innerHTML = '<span>Scannen:</span>' + Object.entries(D.groups).map(([g, l]) => `<label class="row" style="gap:6px"><input type="checkbox" data-g="${g}" ${D.settings.groups[g] ? 'checked' : ''}>${l}</label>`).join('') + `<label class="row" style="gap:6px"><input type="checkbox" id="f_virtual" data-g="_virtual" ${D.settings.virtual ? 'checked' : ''}>Virtueel portfolio tonen en laten meelopen</label>`;
   riskText();
 }
 function riskText() {
@@ -189,7 +194,7 @@ function pfCard(real) {
   const lev = bank ? pos.reduce((s, p) => s + p.usd, 0) / bank : 0;
   const name = real ? {dry: 'Handelsrekening', testnet: 'Testnet-portfolio', live: 'Echt portfolio'}[d.env] : 'Virtueel portfolio';
   const state = real ? (d.env === 'dry' ? '<span class="badge">Papiermodus</span>' : d.real_mode ? '<span class="badge on">Handelt</span>' : '<span class="badge">Pauze</span>') : '<span class="badge on">Loopt altijd</span>';
-  const note = real ? (d.env === 'dry' ? 'Zet MODE=testnet in .env voor orders' : !d.real_mode ? (d.halted ? '<span class="dn">NOODSTOP gebruikt: blijft uit tot je zelf start</span>' : 'Start vanzelf weer na een update of herstart') : bank < 1 ? '<span class="dn">Geen USDC op Deribit: kan niet handelen</span>' : 'USDC op Deribit') : d.bank == null ? 'Start met het saldo van je rekening' : `Op echte koersen · gestart met ${usd(d.bank_start)} · ${pc((bank / d.bank_start - 1) * 100)}`;
+  const note = real ? (d.env === 'dry' ? 'Zet MODE=testnet in .env voor orders' : !d.real_mode ? (d.first_live ? 'Klaar voor de eerste start: klik op Start handelen voor de live-check' : d.halted ? '<span class="dn">NOODSTOP gebruikt: blijft uit tot je zelf start</span>' : 'Start vanzelf weer na een update of herstart') : bank < 1 ? '<span class="dn">Geen USDC op Deribit: kan niet handelen</span>' : d.settings.real_start ? `Startkapitaal ${usd(d.settings.real_start, 0)} · ${pc(a.pnl / d.settings.real_start * 100)} uit trades · scalpR rekent met ${usd(d.capital, 0)}` : 'USDC op Deribit') : d.bank == null ? 'Start met het saldo van je rekening' : `Op echte koersen · gestart met ${usd(d.bank_start)} · ${pc((bank / d.bank_start - 1) * 100)}`;
   return `<h2><i></i>${name} ${state}</h2><div class="big">${bank == null ? '–' : usd(bank)}</div><div class="sub">${note}</div>
   <dl><div><dt>Open</dt><dd>${pos.length} · ${sg(open)}</dd></div><div><dt>Hefboom nu</dt><dd>${nf(lev, 1)}x</dd></div><div><dt>Vandaag</dt><dd>${sg(today.pnl)}</dd></div><div><dt>Totaal</dt><dd>${sg(a.pnl)}</dd></div>
   <div><dt>Trades</dt><dd>${a.n}</dd></div><div><dt>Winrate</dt><dd>${a.n ? nf(a.winrate, 0) + '%' : '–'}</dd></div><div><dt>Profit factor</dt><dd>${a.pf == null ? '–' : nf(a.pf)}</dd></div><div><dt>Max. hefboom</dt><dd>${nf(d.settings.max_leverage, 0)}x</dd></div></dl>${!real && d.env !== 'dry' ? `<div class="sub" style="margin-top:8px">Waarvan samen met ${d.env === 'live' ? 'echt' : 'testnet'}: ${d.virt_mirror.n} trades · ${sg(d.virt_mirror.pnl)}${d.virt_mirror.pf == null ? '' : ` · profit factor ${nf(d.virt_mirror.pf)}`}</div>` : ''}`;
@@ -201,7 +206,9 @@ function actions(p) {
 }
 function render() {
   const d = D, s = d.st;
-  if (!PF) PF = d.real_mode ? 'real' : 'virt';
+  if (!PF) PF = d.real_mode || !d.settings.virtual ? 'real' : 'virt';
+  if (!d.settings.virtual) PF = 'real';
+  $('secVirt').style.display = d.settings.virtual ? '' : 'none'; $('secReal').className = d.settings.virtual ? 'c6' : 'c12';
   $('env').textContent = {dry: 'Papier', testnet: 'Testnet', live: 'ECHT GELD'}[d.env]; $('env').className = 'badge ' + d.env;
   $('run').textContent = s.last_scan ? `Scant ${d.radar.length} markten` : 'Start op…'; $('run').className = 'badge on';
   $('bStart').style.display = d.env === 'dry' ? 'none' : ''; $('bStop').style.display = d.env === 'dry' ? 'none' : '';
@@ -232,7 +239,7 @@ function render() {
   $('flagT').textContent = `${fl.length === 1 ? '1 markt verloor' : fl.length + ' markten verloren'} ${d.loss_flag}x of meer op rij. Negeren?`;
   $('flags').innerHTML = fl.map(m => `<div class="row" style="justify-content:space-between;padding:6px 0;border-top:1px solid var(--line)"><span><b>${esc(m.base)}</b> ${[m.streak_virt >= d.loss_flag ? `virtueel ${m.streak_virt}x op rij, totaal ${sg(m.virt.pnl)}` : '', m.streak_real >= d.loss_flag ? `${rn} ${m.streak_real}x op rij, totaal ${sg(m.real.pnl)}` : ''].filter(Boolean).join(' · ')}</span><span class="row"><button data-mk="ignore" data-ids="${esc(m.id)}" style="padding:4px 10px">Negeren</button><button data-mk="keep" data-ids="${esc(m.id)}" style="padding:4px 10px">Houden</button></span></div>`).join('');
   $('mkT').textContent = `Resultaat per markt${d.ignored.length ? ` (${d.ignored.length} genegeerd)` : ''}`;
-  $('mk').innerHTML = d.markets.length ? `<tr><th>Markt</th><th></th><th>Virtueel</th><th>${rn === 'echt' ? 'Echt' : 'Testnet'}</th><th>Verlies op rij</th></tr>` + d.markets.map(m => `<tr style="${m.ignored ? 'opacity:.6' : ''}"><td><b>${esc(m.base)}</b>${m.ignored ? ' <span class="sub">genegeerd</span>' : ''}</td><td><button data-mk="${m.ignored ? 'restore' : 'ignore'}" data-ids="${esc(m.id)}" style="padding:4px 10px">${m.ignored ? 'Weer meedoen' : 'Negeren'}</button></td><td>${res(m.virt)}</td><td>${res(m.real)}</td><td>${Math.max(m.streak_virt, m.streak_real) || '–'}</td></tr>`).join('') : '<tr><td class="sub">Verschijnt na de eerste gesloten trades.</td></tr>';
+  $('mk').innerHTML = d.markets.length ? `<tr><th>Markt</th><th></th>${d.settings.virtual ? '<th>Virtueel</th>' : ''}<th>${rn === 'echt' ? 'Echt' : 'Testnet'}</th><th>Verlies op rij</th></tr>` + d.markets.map(m => `<tr style="${m.ignored ? 'opacity:.6' : ''}"><td><b>${esc(m.base)}</b>${m.ignored ? ' <span class="sub">genegeerd</span>' : ''}</td><td><button data-mk="${m.ignored ? 'restore' : 'ignore'}" data-ids="${esc(m.id)}" style="padding:4px 10px">${m.ignored ? 'Weer meedoen' : 'Negeren'}</button></td>${d.settings.virtual ? `<td>${res(m.virt)}</td>` : ''}<td>${res(m.real)}</td><td>${Math.max(m.streak_virt, m.streak_real) || '–'}</td></tr>`).join('') : '<tr><td class="sub">Verschijnt na de eerste gesloten trades.</td></tr>';
   // bewegingen
   const mv = [...d.radar].sort((x, y) => y.hour - x.hour), pick = mv.length > 10 ? [...mv.slice(0, 5), ...mv.slice(-5)] : mv, mx = Math.max(0.5, ...pick.map(x => Math.abs(x.hour)));
   if (pick.length) $('movers').innerHTML = pick.map(x => { const w = Math.abs(x.hour) / mx * 50; return `<button class="mv" data-id="${esc(x.id)}"><b>${esc(x.base)}</b><span class="bar"><i style="left:${x.hour >= 0 ? 50 : 50 - w}%;width:${w}%;background:${x.hour >= 0 ? 'var(--up)' : 'var(--dn)'}"></i></span><span class="num">${pc(x.hour)}</span></button>`; }).join('');
@@ -369,11 +376,20 @@ document.addEventListener('click', async e => {
     const g = t.dataset.chip; OFF.has(g) ? OFF.delete(g) : OFF.add(g); t.setAttribute('aria-pressed', !OFF.has(g)); drawRadar();
   } catch (x) { toast(x.message, true); }
 });
-$('bSave').onclick = async () => { const b = {groups: {}}; document.querySelectorAll('[data-k]').forEach(i => b[i.dataset.k] = +i.value); document.querySelectorAll('[data-g]').forEach(i => b.groups[i.dataset.g] = i.checked);
+$('bSave').onclick = async () => { const b = {groups: {}}; document.querySelectorAll('[data-k]').forEach(i => b[i.dataset.k] = +i.value); document.querySelectorAll('[data-g]').forEach(i => b.groups[i.dataset.g] = i.checked); b.virtual = $('f_virtual').checked; delete b.groups._virtual;
   try { D.settings = await api('/api/scanner/settings', b); DIRTY = false; buildForm(); toast('Opgeslagen'); } catch (e) { toast(e.message, true); } };
 $('bDef').onclick = async () => { if (!confirm('Alle scannerinstellingen terug naar standaard?')) return; try { D.settings = await api('/api/scanner/settings', {reset: true}); buildForm(); toast('Standaard hersteld'); } catch (e) { toast(e.message, true); } };
 $('bReset').onclick = async () => { const v = prompt('Virtuele rekening, posities en trades wissen.\nMet hoeveel dollar opnieuw beginnen?', D.settings.virt_start); if (v === null) return; const amount = Number(v.replace(',', '.')); if (!(amount >= 50)) return toast('Geef een bedrag van minstens $50', true); try { await api('/api/scanner/reset-bank', {amount}); SEEN = null; toast('Virtueel opnieuw gestart'); tick(); } catch (e) { toast(e.message, true); } };
-$('bStart').onclick = async () => { const s = D.settings; if (!confirm(`${D.env === 'live' ? '⚠️ ECHT GELD\n\n' : 'Testnet (nepgeld)\n\n'}scalpR plaatst dan zelf orders op alle markten met een signaal:\n• tot ${s.max_leverage}x hefboom\n• ${s.risk_pct}% van je USDC-rekening op het spel per trade\n• max. ${s.max_positions} positie(s) en ${s.max_trades_day} trades per dag\n\nStarten?`)) return; try { await api('/api/scanner/settings', {mode: 'handelen'}); PF = 'real'; toast('Handelen gestart'); tick(); } catch (e) { toast(e.message, true); } };
+async function liveCheck() {
+  $('liveCard').style.display = 'block'; $('liveList').innerHTML = '<div class="sub">Controleren bij Deribit…</div>'; $('bLiveGo').disabled = true; $('liveCard').scrollIntoView({behavior: 'smooth', block: 'center'});
+  try { const {checks} = await api('/api/scanner/preflight'), c = {ok: ['✓', 'var(--up)'], 'let op': ['!', 'var(--acc)'], fout: ['✕', 'var(--dn)']};
+    $('liveList').innerHTML = checks.map(x => `<div style="display:grid;grid-template-columns:22px 1fr;padding:5px 0"><b style="color:${c[x.level][1]}">${c[x.level][0]}</b><span>${esc(x.text)}</span></div>`).join('');
+    $('bLiveGo').disabled = checks.some(x => x.level === 'fout');
+  } catch (e) { $('liveList').textContent = 'Controle mislukt: ' + e.message; }
+}
+$('bLiveRe').onclick = liveCheck; $('bLiveNo').onclick = () => $('liveCard').style.display = 'none';
+$('bLiveGo').onclick = async () => { const s = D.settings; if (!confirm(`⚠️ ECHT GELD\n\nscalpR plaatst vanaf nu zelf echte orders op Deribit, ook na elke herstart. Je kunt je hele inleg verliezen.\n\nStarten met ${s.risk_pct}% risico per trade?`)) return; try { await api('/api/scanner/settings', {mode: 'handelen'}); PF = 'real'; $('liveCard').style.display = 'none'; toast('Live gestart'); tick(); } catch (e) { toast(e.message, true); } };
+$('bStart').onclick = async () => { if (D.env === 'live') return liveCheck(); const s = D.settings; if (!confirm(`Testnet (nepgeld)\n\nscalpR plaatst dan zelf orders op alle markten met een signaal:\n• tot ${s.max_leverage}x hefboom\n• ${s.risk_pct}% van je USDC-rekening op het spel per trade\n• max. ${s.max_positions} positie(s) en ${s.max_trades_day} trades per dag\n\nStarten?`)) return; try { await api('/api/scanner/settings', {mode: 'handelen'}); PF = 'real'; toast('Handelen gestart'); tick(); } catch (e) { toast(e.message, true); } };
 $('bStop').onclick = async () => { try { await api('/api/scanner/settings', {mode: 'signaal'}); toast('Pauze tot je zelf start of tot de volgende herstart. Open posities houden hun stop en target. Virtueel loopt door.'); tick(); } catch (e) { toast(e.message, true); } };
 $('bPanic').onclick = async () => { if (!confirm('ALLE echte posities sluiten (terminal en BTC-strategieën) en het handelen pauzeren? Het virtuele portfolio loopt door.')) return; try { await api('/api/panic', {}); toast('Alles gesloten en gepauzeerd'); } catch (e) { alert('NOODSTOP DEELS MISLUKT: ' + e.message + '\nControleer je posities op Deribit!'); } tick(); };
 function renderBt(r) {

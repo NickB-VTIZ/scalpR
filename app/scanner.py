@@ -46,12 +46,12 @@ POS_CAP = float(os.getenv("SCANNER_MAX_POSITION_USD", "50000"))
 RISK_CAP = max(float(os.getenv("HARD_MAX_RISK_PCT", "10")), 4.0)
 
 DEFAULTS = {"mode": "signaal", "risk_pct": 4.0, "max_leverage": 20.0, "max_position_usd": 5000.0,
-            "max_positions": 1, "virt_positions": 3, "virt_start": 300.0, "max_trades_day": 20, "daily_loss_pct": 0.0,
+            "max_positions": 1, "virt_positions": 3, "virt_start": 300.0, "virtual": True, "real_start": 0.0, "max_trades_day": 20, "daily_loss_pct": 0.0,
             "lookback": 24, "vol_mult": 2.0, "sl_atr": 1.5, "min_stop_pct": 0.4, "tp_r": 2.0,
             "min_volume_musd": 1.0, "max_spread_pct": 0.10, "cooldown_min": 30,
             "groups": {"crypto": True, "meme": True, "overig": True}}
 LIMITS = {"risk_pct": (0.1, RISK_CAP), "max_leverage": (1, LEV_CAP), "max_position_usd": (10, POS_CAP),
-          "max_positions": (1, 5), "virt_positions": (1, 10), "virt_start": (50, 1_000_000), "max_trades_day": (0, 200), "daily_loss_pct": (0, 50),
+          "max_positions": (1, 5), "virt_positions": (1, 10), "virt_start": (50, 1_000_000), "real_start": (0, 1_000_000), "max_trades_day": (0, 200), "daily_loss_pct": (0, 50),
           "lookback": (6, 96), "vol_mult": (1, 10), "sl_atr": (0.5, 6), "min_stop_pct": (0.1, 5),
           "tp_r": (0.3, 10), "min_volume_musd": (0, 1000), "max_spread_pct": (0.01, 1), "cooldown_min": (0, 1440)}
 INTS = {"max_positions", "virt_positions", "max_trades_day", "lookback", "cooldown_min"}
@@ -73,6 +73,7 @@ def clamp(new, base=None):
         s["mode"] = new["mode"]
     if s["mode"] not in MODES:                              # oude stand "uit"
         s["mode"] = "signaal"
+    s["virtual"] = bool(new.get("virtual", s["virtual"]))
     for g in GROUPS:
         if g in (new.get("groups") or {}):
             s["groups"][g] = bool(new["groups"][g])
@@ -269,11 +270,16 @@ class Scanner:
         if real:
             eq, free = self.api.usdc_account()
             self.st.update(equity=eq, free=free)
-            return eq
+            return self.capital(eq)
         if self.bank is None:
             self.bank = self.bank_start = self.settings["virt_start"]
             self.curve = [[int(time.time() * 1000), round(self.bank, 2)]]
         return self.bank
+
+    def capital(self, eq):
+        """Bedrag waarop de scanner zijn posities berekent: je startkapitaal plus eigen resultaat, nooit meer dan er staat."""
+        start = self.settings["real_start"]
+        return max(0.0, min(eq, start + sum(t["pnl"] for t in self.trades if t["real"]))) if start else eq
 
     def _roll_day(self, real, eq):
         today, key = datetime.now(timezone.utc).date().isoformat(), "real" if real else "virt"
@@ -363,6 +369,8 @@ class Scanner:
                 except Exception as e:                      # fout op de handelsrekening: virtueel gaat gewoon door
                     fail = e
                 opened = not had and name in self.positions
+            if not self.settings["virtual"]:
+                continue
             self.try_enter(name, sig, False, mirror=opened) # virtueel op mainnet-koersen; elke echte trade loopt mee
         with self.lock:
             self.save()
@@ -423,7 +431,8 @@ class Scanner:
                        if eq * s["max_leverage"] - used < 10 and used else "saldo te klein voor een order van $10")
                 return self.event("OVERSLAAN", f"{base_of(name)}: {why}{tag}")
             try:
-                pos = self._open_real(name, sig, spec, usd, px, p_sl, p_tp) if real else \
+                fit = lambda lev: notional(eq, p_sl, s, lev, used, slots)
+                pos = self._open_real(name, sig, spec, usd, px, p_sl, p_tp, fit) if real else \
                     {"amount": usd / px, "entry": px, "sl": px * (1 - d * p_sl), "tp": px * (1 + d * p_tp), "usd": usd}
             except Skip as e:
                 return self.event("OVERSLAAN", f"{base_of(name)}: {e}")
@@ -444,7 +453,7 @@ class Scanner:
                 notify.send(f"scalpR scanner: {'LONG' if long else 'SHORT'} {txt} @ {pos['entry']:g} "
                             f"(SL {pos['sl']:g}, TP {pos['tp']:g})")
 
-    def _open_real(self, name, sig, spec, usd, px, p_sl, p_tp):
+    def _open_real(self, name, sig, spec, usd, px, p_sl, p_tp, fit=None):
         long, side = sig["side"] == "buy", sig["side"]
         exit_side, d = ("sell" if long else "buy"), (1 if long else -1)
         # Orderboek van het platform waar we echt handelen (testnet is vaak leeg en heeft andere koersen)
@@ -458,10 +467,17 @@ class Scanner:
         room = p_sl / 4                                     # hooguit een kwart van de stopafstand aan slippage
         depth = sum(a for p, a in (asks if long else bids) if (p - ref) * d <= ref * room)
         back = (bids if long else asks)                     # kunnen we er straks ook weer uit?
-        depth = min(depth, sum(a for p, a in back if abs(p - back[0][0]) <= back[0][0] * 0.01))
+        exit_room = room if self.mode == "live" else 0.01   # echt geld: de stop moet dicht bij zijn prijs kunnen vullen
+        depth = min(depth, sum(a for p, a in back if abs(p - back[0][0]) <= back[0][0] * exit_room))
         amount = quantize(min(usd / ref, depth), spec["min_trade_amount"], ROUND_FLOOR)
         if amount <= 0 or amount * ref < 10:
             raise Skip(f"te weinig aanbod in het orderboek op {self.mode}")
+        lev = self.account_leverage(name, side, amount, ref)
+        if lev:                                             # jouw account kan minder hefboom krijgen dan de markt toelaat
+            free = (self.st.get("free") or 0) * 0.9
+            amount = quantize(min(amount, fit(lev) / ref if fit else amount, free * lev / ref), spec["min_trade_amount"], ROUND_FLOOR)
+            if amount <= 0 or amount * ref < 10:
+                raise Skip(f"te weinig vrije marge (Deribit geeft jou hier {lev:.0f}x)")
         start = int(time.time() * 1000) - 2000
         try:
             r = self.api.market(side, name, amount, label="scanner")
@@ -481,6 +497,67 @@ class Scanner:
             raise
         return {"amount": filled, "entry": avg, "sl": sl, "tp": tp, "usd": filled * avg, "t": start,
                 "fee_in": sum(t.get("fee") or 0 for t in r.get("trades") or []) or filled * avg * TAKER}
+
+    def account_leverage(self, name, side, amount, price):
+        """Hefboom die Deribit dit account voor deze order geeft, of None als dat niet op te vragen is."""
+        try:
+            need = self.api.margins(name, amount, price).get(side) or 0
+        except Exception as e:
+            log.warning(f"marge opvragen {name}: {e}")
+            return None
+        return amount * price / need if need > 0 else None
+
+    def preflight(self):
+        """Controle vóór de eerste echte order. Elk punt: ok / let op / fout. Plaatst zelf geen orders."""
+        out = []
+        add = lambda level, text: out.append({"level": level, "text": text})
+        try:
+            eq, free = self.api.usdc_account()
+            add("ok", "API-sleutel werkt")
+        except Exception as e:
+            add("fout", f"Geen toegang tot je Deribit-rekening: {e}")
+            return out
+        scope = getattr(self.api, "scope", "")
+        if "wallet:read_write" in scope:
+            add("fout", "Deze sleutel mag geld opnemen. Maak een nieuwe met wallet op none of read")
+        if "trade:" in scope and "trade:read_write" not in scope:
+            add("fout", "Deze sleutel mag geen orders plaatsen. Zet trade op read_write")
+        if "trade:read_write" in scope and "wallet:read_write" not in scope:
+            add("ok", "Sleutel mag handelen maar geen geld opnemen")
+        elif "trade:" not in scope:
+            add("let op", "De rechten van je sleutel zijn niet af te lezen. Kijk zelf na: trade read_write, wallet none")
+        start = self.settings["real_start"]
+        if eq < 10:
+            add("fout", f"Er staat maar ${eq:,.2f} USDC op je rekening. Zet eerst USDC op Deribit")
+        elif start and eq < start * 0.95:
+            add("let op", f"Er staat ${eq:,.2f} USDC, minder dan je startkapitaal van ${start:,.0f}")
+        else:
+            add("ok", f"${eq:,.2f} USDC beschikbaar" + (f", scalpR rekent met ${self.capital(eq):,.0f}" if start else ""))
+        try:
+            self.refresh_specs()
+            others = [n for n in self.api.usdc_positions() if n not in self.positions]
+            if others:
+                add("let op", "Er staan al posities open die scalpR niet volgt: " + ", ".join(map(base_of, others)))
+            for label, names in (("crypto", ["BTC", "ETH", "SOL"]), ("goud", ["GOLD"]), ("aandelen", ["SPY", "NVDA"])):
+                name = next((f"{b}_USDC-PERPETUAL" for b in names if f"{b}_USDC-PERPETUAL" in self.specs), None)
+                if not name:
+                    continue
+                book = self.api.order_book(name)
+                px = book.get("mark_price")
+                step = self.specs[name]["min_trade_amount"]
+                lev = self.account_leverage(name, "buy", max(step, quantize(1000 / px, step)), px) if px else None
+                if lev:
+                    add("ok" if lev >= self.settings["max_leverage"] * 0.95 else "let op",
+                        f"Deribit geeft jou op {label} ({base_of(name)}) tot {lev:.0f}x")
+                if not book.get("asks") or not book.get("bids"):
+                    add("let op", f"Orderboek van {base_of(name)} is nu leeg")
+        except Exception as e:
+            add("fout", f"Markten of orderboek niet leesbaar: {e}")
+        s = self.settings
+        if not s["daily_loss_pct"]:
+            add("let op", "Dagelijkse verliesgrens staat uit")
+        add("ok", f"Risico: {s['risk_pct']:g}% per trade, max. {s['max_positions']} posities, samen tot {s['max_leverage']:g}x, {s['max_trades_day']} trades per dag")
+        return out
 
     def _emergency_close(self, name):
         """Positie zonder (volledige) bescherming meteen sluiten."""
@@ -853,7 +930,8 @@ class Scanner:
                     "winrate": round(len(w) / len(ts) * 100, 1) if ts else None,
                     "pf": round(sum(w) / l, 2) if l else None}
         return {"st": self.st, "settings": self.settings, "limits": LIMITS, "groups": GROUPS, "env": self.mode,
-                "real_mode": self.real_mode(), "radar": self.radar,
+                "real_mode": self.real_mode(), "capital": self.capital(self.st["equity"]) if self.st["equity"] is not None else None,
+                "radar": self.radar,
                 "markets": self.market_stats(), "ignored": sorted(self.ignored), "loss_flag": LOSS_FLAG,
                 "positions": [{"key": k, "id": k.removesuffix(VIRT), "base": base_of(k.removesuffix(VIRT)), **p} for k, p in list(self.positions.items())],
                 "deribit": self.deribit, "events": list(self.events)[-60:][::-1], "hist": list(self.hist),

@@ -1,5 +1,16 @@
 # Changelog
 
+## 5.0.0
+
+- Klaar voor echt geld (`MODE=live`). Live heeft een eigen map (`data/live`): testnetposities en -resultaten komen er niet in terecht, je instellingen gaan wel mee.
+- **Live-check** vóór de eerste start: sleutel en rechten, USDC-saldo, hefboom die Deribit jouw account geeft, orderboeken en risico. Mag de sleutel geld opnemen, dan start scalpR niet.
+- De eerste keer live start je zelf. Daarna hervat scalpR na een update of herstart, behalve na een NOODSTOP.
+- Positiegrootte houdt rekening met de hefboom van je eigen account (particulieren krijgen 5x op aandelen en grondstoffen).
+- Live alleen instappen als het orderboek vlak bij de prijs genoeg aanbod heeft om er ook weer uit te raken.
+- **Startkapitaal**: scalpR rekent met dit bedrag plus zijn eigen resultaat, ook als er meer op je rekening staat. Live begint op $300.
+- Het virtuele portfolio is in live verborgen en staat stil. Terugzetten kan bij Instellingen.
+- De BTC-strategieën staan in live eerst allemaal op signaal: geen echte orders tot je dat zelf aanzet.
+
 ## 4.3.1
 
 - Alle posities die op Deribit (USDC) openstaan zijn nu in de app te sluiten, ook losgelaten of zelf geopende: zie "Andere open posities op Deribit".
