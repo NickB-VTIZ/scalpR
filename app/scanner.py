@@ -190,6 +190,8 @@ class Scanner:
         self.hist = deque(st.get("hist", []), maxlen=288)       # signalen per 5 minuten
         self.day = st.get("day", {})
         self.cool = st.get("cool", {})
+        self.orphans = st.get("orphans", {})                    # niet door de scanner gevolgde posities die je wilt sluiten
+        self.deribit = []                                       # alle andere open posities op Deribit
         self.ignored = set(st.get("ignored", []))               # door jou uitgesloten markten
         self.kept = st.get("kept", {})                          # markt -> tijdstip van "houden": oudere verliezen tellen niet meer
         if st and st.get("virt_v", 1) < 2:                      # v4.2.0: virtueel opnieuw, vanaf nu samen met testnet
@@ -221,7 +223,7 @@ class Scanner:
             "positions": self.positions, "bank": self.bank, "bank_start": self.bank_start,
             "curve": self.curve[-1000:], "virt_v": 2, "trades": self.trades[-500:], "events": list(self.events),
             "hist": list(self.hist), "day": self.day, "cool": self.cool,
-            "ignored": sorted(self.ignored), "kept": self.kept})
+            "ignored": sorted(self.ignored), "kept": self.kept, "orphans": self.orphans})
 
     def update_settings(self, new):
         with self.lock:
@@ -517,6 +519,8 @@ class Scanner:
                  "part": round(got / abs(size) * 100)} if got > 0 else None
         if force and worst:                                 # jij koos: sluiten tegen de beste beschikbare prijs
             price = min(price, worst) if d > 0 else max(price, worst)
+        elif force and self.mode == "testnet":              # leeg boek: elke minuut 1 % aantrekkelijker, tot 10 %
+            price = mark * (1 - d * min(0.10, 0.03 + attempt // 12 * 0.01))
         price = min(max(price, book.get("min_price") or 0), book.get("max_price") or float("inf"))
         self.api.close_limit(name, quantize(price, tick_for(self.trade_specs.get(name) or self.specs.get(name) or {}, price)))
         return exit_
@@ -525,7 +529,8 @@ class Scanner:
         try:
             e = p["exit"] = self._push_close(name, x, p.get("tries", 0), p.get("force", False))
             who = "kopers" if p["side"] == "buy" else "verkopers"
-            p["note"] = (f"geen {who} op {self.mode}" if not e else
+            step = f", order ligt nu {min(10, 3 + p.get('tries', 0) // 12)}% van de markprijs" if p.get("force") and self.mode == "testnet" else ", order ligt klaar"
+            p["note"] = (f"geen {who} op {self.mode}{step}" if not e else
                          f"beste prijs ligt {abs(e['pct']):g}% slechter dan de markprijs (kost ongeveer ${e['cost']:,.0f})"
                          if e["pct"] > 3 else "order ligt klaar, wacht op vulling")
         except Exception as e:
@@ -570,10 +575,10 @@ class Scanner:
                     p["pnl"] = round(p["amount"] * (p["mark"] - p["entry"]) * d, 2)
                 if hit:
                     self._book_virtual(name, p, *hit)
-            if self.mode in ("testnet", "live") and (real or self.settings["mode"] == "handelen"):
+            if self.mode in ("testnet", "live"):
                 self.equity(True)
-            if real:
                 live = self.api.usdc_positions()            # bij een API-fout: exception, niets wijzigen
+                self._watch_others(live)
                 for name, p in real.items():
                     x = live.get(name)
                     if x:
@@ -662,6 +667,43 @@ class Scanner:
             d = 1 if p["side"] == "buy" else -1
             pnl = (p["mark"] - p["entry"]) * p["amount"] * d - p["usd"] * TAKER * 2
             self._finish(key, p, p["mark"], "losgelaten", pnl)
+
+    def _watch_others(self, live):
+        """Posities op Deribit die de scanner niet (meer) volgt: tonen, en sluiten als je dat gevraagd hebt."""
+        for name in list(self.orphans):
+            if name in self.positions:
+                del self.orphans[name]
+            elif name not in live:
+                del self.orphans[name]
+                self.api.cancel_all(name)                   # achtergebleven stop of sluitorder opruimen
+                self.event("SLUIT", f"{base_of(name)}: positie op Deribit gesloten")
+            else:
+                self._continue_close(name, self.orphans[name], live[name])
+        out = []
+        for name, x in live.items():
+            if name in self.positions and self.positions[name]["real"]:
+                continue
+            size = x.get("size_currency") or x["size"]
+            out.append({"key": name, "id": name, "base": base_of(name), "side": "buy" if size > 0 else "sell",
+                        "amount": abs(size), "entry": x.get("average_price"), "mark": x.get("mark_price"),
+                        "usd": abs(size) * (x.get("mark_price") or 0), "pnl": round(x.get("floating_profit_loss") or 0, 2),
+                        "real": True, "other": True, **self.orphans.get(name, {})})
+        self.deribit = out
+
+    def close_any(self, key, force=False):
+        """Sluit elke positie: gevolgd door de scanner, virtueel, of los op Deribit."""
+        with self.lock:
+            if key in self.positions:
+                return self.close(key, force=force)
+            x = self.api.usdc_positions().get(key) if self.mode in ("testnet", "live") else None
+            if not x:
+                raise RuntimeError("deze positie staat niet (meer) open")
+            self.orphans[key] = {"side": "buy" if (x.get("size_currency") or x["size"]) > 0 else "sell",
+                                 "closing": "handmatig", "tries": 0, "force": force}
+            self._continue_close(key, self.orphans[key], x)
+            self._watch_others(self.api.usdc_positions())
+            self.save()
+            return "bezig" if key in self.orphans else "gesloten"
 
     def close(self, key, reason="handmatig", force=False):
         name = key.removesuffix(VIRT)
@@ -814,7 +856,7 @@ class Scanner:
                 "real_mode": self.real_mode(), "radar": self.radar,
                 "markets": self.market_stats(), "ignored": sorted(self.ignored), "loss_flag": LOSS_FLAG,
                 "positions": [{"key": k, "id": k.removesuffix(VIRT), "base": base_of(k.removesuffix(VIRT)), **p} for k, p in list(self.positions.items())],
-                "events": list(self.events)[-60:][::-1], "hist": list(self.hist),
+                "deribit": self.deribit, "events": list(self.events)[-60:][::-1], "hist": list(self.hist),
                 "bank": self.bank, "bank_start": self.bank_start, "curve": self.curve[-400:],
                 "trades": real[-100:][::-1] + virt[-100:][::-1], "days": self.day,
                 "real_curve": self._real_curve(real), "real": agg(real), "virt": agg(virt), "virt_mirror": agg([t for t in virt if t.get("mirror")]),

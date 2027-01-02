@@ -100,6 +100,9 @@ details.card>summary{cursor:pointer;font-weight:600}details.card[open]>summary{m
 
   <section class="card c12"><h2 id="posT">Open posities</h2><div class="tw"><table id="pos"></table></div></section>
 
+  <section class="card c12" id="othCard" style="display:none"><h2>Andere open posities op Deribit</h2><div class="tw"><table id="oth"></table></div>
+    <div class="sub" style="margin-top:8px">Losgelaten of zelf geopend. De scanner volgt deze niet, maar je kunt ze hier wel sluiten.</div></section>
+
   <section class="card c4">
     <h2 id="radarT">Radar</h2>
     <div class="radar"><canvas id="radar" tabindex="0" aria-label="Radar van markten; dichter bij het midden is dichter bij een uitbraak"></canvas>
@@ -194,7 +197,7 @@ function pfCard(real) {
 function actions(p) {
   const b = (x, l) => `<button data-close="${esc(p.key)}"${x} style="padding:4px 10px;margin:2px">${l}</button>`;
   if (!p.closing) return b('', 'Sluiten');
-  return `${p.exit && p.exit.pct > 3 && !p.force ? b(' data-how="force"', 'Toch sluiten') : ''}${D.env === 'testnet' ? b(' data-how="release"', 'Loslaten') : ''}<div class="sub" style="white-space:normal;min-width:190px;text-align:right">Wordt gesloten${p.note ? ': ' + esc(p.note) : ''}</div>`;
+  return `${!p.force ? b(' data-how="force"', 'Toch sluiten') : ''}${D.env === 'testnet' && !p.other ? b(' data-how="release"', 'Loslaten') : ''}<div class="sub" style="white-space:normal;min-width:190px;text-align:right">Wordt gesloten${p.note ? ': ' + esc(p.note) : ''}</div>`;
 }
 function render() {
   const d = D, s = d.st;
@@ -215,6 +218,8 @@ function render() {
   $('bReset').style.display = isReal() ? 'none' : '';
   $('pos').innerHTML = pos.length ? '<tr><th>Markt</th><th></th><th>PnL</th><th>Grootte</th><th>Hefboom</th><th>Instap</th><th>Nu</th><th>Stop</th><th>Target</th><th>Sinds</th></tr>' + pos.map(p =>
     `<tr><td><button data-id="${esc(p.id)}" style="padding:0;border:0;background:none"><b class="${p.side === 'buy' ? 'up' : 'dn'}">${p.side === 'buy' ? 'LONG' : 'SHORT'}</b> ${esc(p.base)}</button></td><td>${actions(p)}</td><td>${sg(p.pnl)}</td><td>${usd(p.usd, 0)}</td><td>${nf(p.lev, 1)}x</td><td>${price(p.entry)}</td><td>${price(p.mark)}</td><td>${price(p.sl)}</td><td>${price(p.tp)}</td><td>${dt(p.t)}</td></tr>`).join('') : `<tr><td class="sub">Geen open positie. ${isReal() && !d.real_mode ? 'Echte orders staan op pauze.' : 'Bij het volgende signaal opent hij er vanzelf een.'}</td></tr>`;
+  $('othCard').style.display = d.deribit.length ? 'block' : 'none';
+  $('oth').innerHTML = '<tr><th>Markt</th><th></th><th>PnL</th><th>Grootte</th><th>Instap</th><th>Nu</th></tr>' + d.deribit.map(p => `<tr><td><b class="${p.side === 'buy' ? 'up' : 'dn'}">${p.side === 'buy' ? 'LONG' : 'SHORT'}</b> ${esc(p.base)}</td><td>${actions(p)}</td><td>${sg(p.pnl)}</td><td>${usd(p.usd, 0)}</td><td>${price(p.entry)}</td><td>${price(p.mark)}</td></tr>`).join('');
   $('trades').innerHTML = trades.length ? '<tr><th>Markt</th><th>In</th><th>Uit</th><th>Hefboom</th><th>Grootte</th><th>Instap</th><th>Uitstap</th><th>Reden</th><th>PnL</th><th>Rekening</th></tr>' + trades.map(t =>
     `<tr><td><b class="${t.side === 'buy' ? 'up' : 'dn'}">${t.side === 'buy' ? 'LONG' : 'SHORT'}</b> ${esc(t.base)}${t.mirror ? ` <span class="sub">+ ${d.env === 'live' ? 'echt' : 'testnet'}</span>` : ''}</td><td>${dt(t.t)}</td><td>${dt(t.exit_t)}</td><td>${nf(t.lev, 1)}x</td><td>${usd(t.usd, 0)}</td><td>${price(t.entry)}</td><td>${price(t.exit)}</td><td>${t.reason}</td><td>${sg(t.pnl)}</td><td>${pc(t.pct)}</td></tr>`).join('') : '<tr><td class="sub">Nog geen gesloten trades.</td></tr>';
   // gewonnen trades sinds de vorige verversing: munten naar de kluis
@@ -354,8 +359,9 @@ document.addEventListener('click', async e => {
   const t = e.target.closest('[data-close],[data-id],[data-pf],[data-chip],[data-mk]'); if (!t) return;
   try {
     if (t.dataset.id) return choose(t.dataset.id);
-    if (t.dataset.close) { const p = D.positions.find(x => x.key === t.dataset.close), how = t.dataset.how; if (!p) return;
-      const ask = how === 'force' ? `${p.base} sluiten tegen de beste beschikbare prijs?\n\nDie is nu ongeveer ${nf(Math.abs(p.exit.pct), 1)}% slechter dan de markprijs. Dat kost je rond $${nf(p.exit.cost, 0)}${p.exit.part < 100 ? ` en sluit nu maar ${p.exit.part}% van de positie` : ''}.` : how === 'release' ? `${p.base} loslaten?\n\nscalpR boekt de positie af op de markprijs en volgt ze niet meer. De plek komt vrij. Op Deribit testnet blijft ze staan met haar stop en target, ook na een NOODSTOP.` : `${p.base} ${p.real ? '' : '(virtueel) '}nu sluiten tegen marktprijs?`;
+    if (t.dataset.close) { const p = [...D.positions, ...D.deribit].find(x => x.key === t.dataset.close), how = t.dataset.how; if (!p) return;
+      const empty = how === 'force' && !p.exit;
+      const ask = empty ? `${p.base}: er staat nu niemand aan de andere kant van het orderboek, dus meteen sluiten kan niet.\n\nscalpR laat een sluitorder klaarliggen tot iemand ze overneemt.${D.env === 'testnet' ? ' Die begint 3% van de markprijs en wordt elke minuut 1% aantrekkelijker, tot 10%. Je kunt dus tot 10% van de positie verliezen.' : ''}` : how === 'force' ? `${p.base} sluiten tegen de beste beschikbare prijs?\n\nDie is nu ongeveer ${nf(Math.abs(p.exit.pct), 1)}% slechter dan de markprijs. Dat kost je rond $${nf(p.exit.cost, 0)}${p.exit.part < 100 ? ` en sluit nu maar ${p.exit.part}% van de positie` : ''}.` : how === 'release' ? `${p.base} loslaten?\n\nscalpR boekt de positie af op de markprijs en volgt ze niet meer. De plek komt vrij. Op Deribit testnet blijft ze staan met haar stop en target. Sluiten kan daarna nog altijd bij Andere open posities op Deribit; NOODSTOP sluit ze niet.` : `${p.base} ${p.real ? '' : '(virtueel) '}nu sluiten tegen marktprijs?`;
       if (!confirm(ask)) return; t.disabled = true; t.textContent = 'Bezig…'; toast(`${p.base} wordt gesloten…`);
       try { const r = await api('/api/scanner/close', {id: t.dataset.close, force: how === 'force', release: how === 'release'}); toast(r.status === 'losgelaten' ? `${p.base} losgelaten, de plek is vrij` : r.status === 'bezig' ? `${p.base}: te weinig aanbod. scalpR blijft elke 5 s proberen.` : 'Positie gesloten', r.status === 'bezig'); } finally { tick(); } return; }
     if (t.dataset.mk) { const ids = t.dataset.ids.split(','), a = t.dataset.mk; t.disabled = true; try { await api('/api/scanner/markets', {ids, action: a}); toast({ignore: ids.length > 1 ? `${ids.length} markten genegeerd` : 'Markt genegeerd', keep: 'Markt blijft meedoen', restore: 'Markt doet weer mee'}[a]); } finally { t.disabled = false; tick(); } return; }

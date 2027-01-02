@@ -340,6 +340,25 @@ def test_force_close_and_release(monkeypatch):
         live.release(NAME)
 
 
+def test_close_untracked_deribit_position_even_with_empty_book(monkeypatch):
+    sc, a = make(); a.pos[NAME] = 3.0; sc.monitor()                     # zelf geopend of losgelaten
+    assert sc.view()["deribit"][0]["base"] == "SOL" and not real(sc)
+    a.depth = 0; prices = []
+    place = a.close_limit
+    monkeypatch.setattr(a, "close_limit", lambda n, px: prices.append(px / a.last()))
+    assert sc.close_any(NAME, force=True) == "bezig"
+    for _ in range(130):
+        sc.monitor()
+    assert prices[0] == pytest.approx(.97, abs=.001) and prices[14] == pytest.approx(.96, abs=.001)
+    assert min(prices) == pytest.approx(.90, abs=.001) and "geen kopers" in sc.deribit[0]["note"]
+    again = S.Scanner(Eng(), sc.dir, "testnet", api=a, market=a); assert NAME in again.orphans   # overleeft een herstart
+    monkeypatch.setattr(a, "close_limit", place); a.depth = 1e6
+    sc.monitor(); sc.monitor()
+    assert not a.usdc_positions() and not sc.orphans and not sc.deribit and not a.orders
+    with pytest.raises(RuntimeError):
+        sc.close_any(NAME)
+
+
 def test_entry_needs_exit_liquidity():
     sc, a = make(); base = a.order_book
     a.order_book = lambda n, depth=20: {**base(n), "bids": [[a.last() - .01, 2.0]]}

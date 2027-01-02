@@ -507,7 +507,7 @@ def scanner_close():
         if b.get("release"):
             scanner.release(str(b.get("id")))
             return jsonify(ok=True, status="losgelaten")
-        return jsonify(ok=True, status=scanner.close(str(b.get("id")), force=bool(b.get("force"))))
+        return jsonify(ok=True, status=scanner.close_any(str(b.get("id")), force=bool(b.get("force"))))
     except Exception as e:
         return jsonify(error=str(e)), 400
 

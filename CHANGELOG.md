@@ -1,5 +1,10 @@
 # Changelog
 
+## 4.3.1
+
+- Alle posities die op Deribit (USDC) openstaan zijn nu in de app te sluiten, ook losgelaten of zelf geopende: zie "Andere open posities op Deribit".
+- **Toch sluiten** is altijd beschikbaar, ook bij een leeg orderboek. Op testnet blijft de order dan klaarliggen en wordt ze elke minuut 1 % aantrekkelijker, tot 10 % van de markprijs.
+
 ## 4.3.0
 
 - Updates vanuit de app: is er een nieuwe versie, dan verschijnt bovenaan **Update naar vX.Y.Z**. Een aparte container (`scalpr-updater`) voert de update uit en zet de vorige versie terug als de nieuwe niet start. De app zelf krijgt geen toegang tot Docker. Het app-dashboard blijft ook werken.
