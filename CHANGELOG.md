@@ -1,5 +1,11 @@
 # Changelog
 
+## 5.3.2
+
+- Na elke echte order controleert scalpR op Deribit of de positie, de stop en het target er staan (**GECONTROLEERD** in het logboek en een ✓ bij de positie). Wijkt de grootte af, dan volgt een ALARM.
+- Startkapitaal live is $400.
+- Elke scan schrijft een regel in het serverlogboek: handelt of pauze, aantal markten, signalen en open posities. Paginaverzoeken worden niet meer gelogd.
+
 ## 5.3.1
 
 - Fix: wijzig je de rechten van je API-sleutel op Deribit, dan meldt scalpR zich vanzelf opnieuw aan. Voorheen bleef hij "invalid_credentials" geven tot een herstart.

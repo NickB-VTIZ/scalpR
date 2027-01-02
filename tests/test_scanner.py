@@ -434,7 +434,7 @@ def test_live_has_its_own_data_and_first_start_is_manual(monkeypatch, tmp_path):
     live = E.state_dir(d, "live")
     btc, sca = json.load(open(live + "/settings.json")), json.load(open(live + "/scanner_settings.json"))
     assert "handelen" not in btc["modes"].values() and btc["modes"]["rsi2"] == "uit" and btc["risk"]["risk_pct"] == 3
-    assert sca["autostart"] is False and sca["mode"] == "signaal" and sca["max_positions"] == 4 and sca["virtual"] is False and sca["real_start"] == 300
+    assert sca["autostart"] is False and sca["mode"] == "signaal" and sca["max_positions"] == 4 and sca["virtual"] is False and sca["real_start"] == 400
     assert not os.path.exists(live + "/state.json")
     json.dump({"mode": "handelen"}, open(live + "/scanner_settings.json", "w")); E.state_dir(d, "live")
     assert json.load(open(live + "/scanner_settings.json"))["mode"] == "handelen"            # daarna niet meer overschrijven
@@ -462,6 +462,21 @@ def test_upgrade_hides_virtual_and_stops_autostart():
     assert new.settings["virtual"] is False and new.settings["autostart"] is False
     new.update_settings({"virtual": True})
     assert S.Scanner(Eng(), sc.dir, "testnet", api=a, market=a).settings["virtual"] is True   # eenmalig
+
+
+def test_position_is_verified_on_exchange():
+    sc, a = make(mode="live"); sc.scan(); sc.monitor(); sc.positions[NAME]["checked"] = 0; sc.monitor()
+    kinds = [e["kind"] for e in sc.events]
+    assert kinds.count("GECONTROLEERD") == 1 and "ALARM" not in kinds and sc.positions[NAME]["ok"]
+    sc, a = make(mode="live"); sc.scan(); a.pos[NAME] *= 2; sc.monitor()
+    assert "ALARM" in [e["kind"] for e in sc.events]
+
+
+def test_live_capital_becomes_400_once():
+    sc, a = make(mode="live"); sc._write(sc.settings_file, {"v": 3, "real_start": 300, "mode": "handelen"})
+    new = S.Scanner(Eng(), sc.dir, "live", api=a, market=a); assert new.settings["real_start"] == 400
+    new.update_settings({"real_start": 300})
+    assert S.Scanner(Eng(), sc.dir, "live", api=a, market=a).settings["real_start"] == 300
 
 
 def test_three_losses_flag_ignore_and_keep():

@@ -181,6 +181,8 @@ class Scanner:
         saved = self._load(self.settings_file, {})
         if saved and saved.get("v", 1) < 3:                 # v5.3.0: virtueel verborgen, niets start nog vanzelf
             saved.update(virtual=False, autostart=False)
+        if mode == "live" and saved.get("v", 1) < 4 and saved.get("real_start") == 300:
+            saved["real_start"] = 400                       # v5.3.2: er staat $400 op de rekening
         if saved.get("v", 1) < 2:                           # v4.0.3: dagelijkse verliesgrens staat uit tenzij je ze zelf aanzet
             saved["daily_loss_pct"] = 0
         self.settings = clamp(saved)
@@ -232,14 +234,14 @@ class Scanner:
     def update_settings(self, new):
         with self.lock:
             self.settings = clamp(new, self.settings)
-            self._write(self.settings_file, {**self.settings, "v": 3})
+            self._write(self.settings_file, {**self.settings, "v": 4})
             log.info(f"Scanner-instellingen: {self.settings}")
         return self.settings
 
     def reset_settings(self):
         with self.lock:
             self.settings = clamp({"mode": self.settings["mode"]})
-            self._write(self.settings_file, {**self.settings, "v": 3})
+            self._write(self.settings_file, {**self.settings, "v": 4})
         return self.settings
 
     def reset_bank(self):
@@ -359,6 +361,9 @@ class Scanner:
         self.st.update(last_scan=int(time.time() * 1000), scan_s=round(time.time() - t0, 1),
                        markets=len(self.specs), eligible=len(names), failed=failed)
         good = sorted((x for x in found if x[1]["ok"] and x[0] not in self.ignored), key=lambda x: -x[1]["vol"])
+        state = "HANDELT" if self.real_mode() else "PAUZE"
+        log.info(f"SCAN {state} ({self.mode}): {len(names)} markten, {len(found)} uitbraken, {len(good)} met genoeg volume, "
+                 f"{sum(p['real'] for p in self.positions.values())} open, {failed} mislukt, {time.time() - t0:.0f} s")
         for name, sig in good:
             self.event("UITBRAAK", f"{base_of(name)} sloot {'boven 2u-hoog' if sig['side'] == 'buy' else 'onder 2u-laag'}"
                                    f", volume {sig['vol']:.1f}x")
@@ -629,7 +634,17 @@ class Scanner:
     def _protect(self, name, p, x):
         """Ontbrekende stop of target opnieuw plaatsen; is de koers al voorbij de stop, dan sluiten."""
         orders, d = self.api.open_orders(name), 1 if p["side"] == "buy" else -1
-        exit_side, amount = ("sell" if d > 0 else "buy"), abs(x.get("size_currency") or p["amount"])
+        size = x.get("size_currency") or p["amount"] * d
+        exit_side, amount = ("sell" if d > 0 else "buy"), abs(size)
+        stop = any(str(o.get("order_type", "")).startswith("stop") for o in orders)
+        goal = any(o.get("order_type") == "limit" for o in orders)
+        if stop and goal and not p.get("ok"):               # eerste controle na het openen: staat alles echt op Deribit?
+            if size * d > 0 and abs(amount / p["amount"] - 1) < 0.01:
+                self.event("GECONTROLEERD", f"{base_of(name)}: positie, stop {p['sl']:g} en target {p['tp']:g} staan op Deribit")
+            else:
+                self.event("ALARM", f"{base_of(name)}: op Deribit staat {size:g}, scalpR verwachtte {p['amount'] * d:g}")
+                notify.send(f"⚠️ scalpR: {base_of(name)} wijkt af op Deribit, kijk dit na")
+        p["ok"] = stop and goal
         if not any(str(o.get("order_type", "")).startswith("stop") for o in orders):
             if ((x.get("mark_price") or p["mark"]) - p["sl"]) * d <= 0:
                 p["closing"] = "stop"

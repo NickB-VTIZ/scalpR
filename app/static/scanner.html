@@ -43,7 +43,7 @@ table{width:100%;border-collapse:collapse;font-size:13px;font-variant-numeric:ta
 th,td{padding:6px 8px;border-bottom:1px solid var(--line);text-align:right;white-space:nowrap}
 th:first-child,td:first-child{text-align:left}th{color:var(--mut);font-weight:500}
 .log{max-height:340px;overflow:auto}
-.lg{display:grid;grid-template-columns:46px 84px 1fr auto;gap:8px;padding:5px 0;border-bottom:1px solid var(--line);font-size:13px}
+.lg{display:grid;grid-template-columns:46px 116px 1fr auto;gap:8px;padding:5px 0;border-bottom:1px solid var(--line);font-size:13px}
 .lg b{font-size:12px}
 .form{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:12px 18px}
 .f label{display:block;font-size:13px;margin-bottom:4px}
@@ -202,7 +202,7 @@ function pfCard(real) {
 }
 function actions(p) {
   const b = (x, l) => `<button data-close="${esc(p.key)}"${x} style="padding:4px 10px;margin:2px">${l}</button>`;
-  if (!p.closing) return b('', 'Sluiten');
+  if (!p.closing) return b('', 'Sluiten') + (p.real && !p.other ? `<div class="sub" style="white-space:nowrap">${p.ok ? '<span class="up">✓</span> stop en target op Deribit' : 'stop en target controleren…'}</div>` : '');
   return `${!p.force ? b(' data-how="force"', 'Toch sluiten') : ''}${D.env === 'testnet' && !p.other ? b(' data-how="release"', 'Loslaten') : ''}<div class="sub" style="white-space:normal;min-width:190px;text-align:right">Wordt gesloten${p.note ? ': ' + esc(p.note) : ''}</div>`;
 }
 function render() {
@@ -246,7 +246,7 @@ function render() {
   const mv = [...d.radar].sort((x, y) => y.hour - x.hour), pick = mv.length > 10 ? [...mv.slice(0, 5), ...mv.slice(-5)] : mv, mx = Math.max(0.5, ...pick.map(x => Math.abs(x.hour)));
   if (pick.length) $('movers').innerHTML = pick.map(x => { const w = Math.abs(x.hour) / mx * 50; return `<button class="mv" data-id="${esc(x.id)}"><b>${esc(x.base)}</b><span class="bar"><i style="left:${x.hour >= 0 ? 50 : 50 - w}%;width:${w}%;background:${x.hour >= 0 ? 'var(--up)' : 'var(--dn)'}"></i></span><span class="num">${pc(x.hour)}</span></button>`; }).join('');
   // log
-  const kc = {LONG: 'var(--up)', SHORT: 'var(--dn)', SLUIT: 'var(--txt)', UITBRAAK: 'var(--acc)', VLAG: 'var(--acc)', FOUT: 'var(--dn)', ALARM: 'var(--dn)'};
+  const kc = {LONG: 'var(--up)', SHORT: 'var(--dn)', SLUIT: 'var(--txt)', UITBRAAK: 'var(--acc)', GECONTROLEERD: 'var(--up)', HERSTEL: 'var(--acc)', VLAG: 'var(--acc)', FOUT: 'var(--dn)', ALARM: 'var(--dn)'};
   if (d.events.length) $('log').innerHTML = d.events.map(e => `<div class="lg"><span class="sub">${hm(e.t)}</span><b style="color:${kc[e.kind] || 'var(--mut)'}">${e.kind}</b><span>${esc(e.text)}</span><span class="num">${e.pnl == null ? '' : sg(e.pnl)}</span></div>`).join('');
   drawRadar(); drawHist(); drawCurve();
   if (!$('form').children.length) buildForm();
